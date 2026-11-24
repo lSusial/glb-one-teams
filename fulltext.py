@@ -121,6 +121,28 @@ def _process(article_id: int, url: str, gate, blocked):
         return article_id, text[:config.FULLTEXT_MAXLEN] if text else None, reason
 
 
+def _dead_hosts(conn) -> set[str]:
+    """최근 FULLTEXT_DEAD_HOST_DAYS일 FULLTEXT_DEAD_HOST_MIN_TRIES회 이상 시도해 한 번도 본문을 못 받은 호스트.
+
+    2026-11-24: 2주간 로이터 172·블룸버그 154·FT 71·크메르타임스 46회 시도에 성공 0건 — 하루 한도의
+    ~12%를 소모했다. 건너뛴 기록('dead_host')은 시도로 세지 않으므로, 기간이 지나면 다시 몇 번 시도해 본다.
+    """
+    tries, oks = Counter(), Counter()
+    for link, status in conn.execute(
+        "SELECT link, fulltext_status FROM articles_raw "
+        "WHERE fulltext_status IN ('ok', 'extract_failed') "
+        "AND COALESCE(fulltext_failure_reason, '') != 'dead_host' "
+        "AND fulltext_attempted_at > datetime('now', ?)",
+        (f"-{int(config.FULLTEXT_DEAD_HOST_DAYS)} days",),
+    ):
+        host = urlsplit(link or "").hostname
+        if not host or _GNEWS in host:
+            continue
+        tries[host] += 1
+        oks[host] += status == "ok"
+    return {h for h, n in tries.items() if n >= config.FULLTEXT_DEAD_HOST_MIN_TRIES and not oks[h]}
+
+
 def run_fulltext(conn, limit: int | None = None, days: int | None = None,
                  workers: int | None = None, min_score: int | None = None,
                  balance_countries: bool = False,
@@ -186,16 +208,30 @@ def run_fulltext(conn, limit: int | None = None, days: int | None = None,
         ORDER BY {outer_order}
         LIMIT ?
         """,
-        (*target_params, *retry_modifiers, *score_params, *params, limit),
+        (*target_params, *retry_modifiers, *score_params, *params, limit * 2),
     ).fetchall()
+    # 성공 가능성 없는 호스트는 한도를 쓰지 않게 미리 빼고, 빈 자리는 다음 후보로 채운다.
+    dead = _dead_hosts(conn)
+    skipped = [r["article_id"] for r in rows
+               if _GNEWS not in (r["link"] or "") and urlsplit(r["link"] or "").hostname in dead]
+    rows = [r for r in rows if r["article_id"] not in set(skipped)][:limit]
 
     stats = dict(total=len(rows), extracted=0, extracted_ids=[], resolved=0, failed=0,
-                 deferred=0, failure_reasons={})
+                 deferred=0, failure_reasons={}, skipped_dead_host=0)
+    cur = conn.cursor()
+
+    def mark_dead(ids):
+        cur.executemany("UPDATE articles_raw SET fulltext_status='extract_failed', "
+                        "fulltext_attempted_at=CURRENT_TIMESTAMP, fulltext_failure_reason='dead_host' "
+                        "WHERE article_id=?", [(aid,) for aid in ids])
+        stats["skipped_dead_host"] += len(ids)
+
+    mark_dead(skipped)
     if not rows:
+        conn.commit()
         log.info("본문 추출 대상 없음")
         return stats
 
-    cur = conn.cursor()
     # 1) Google News 링크는 먼저 순차 해소(병렬 X). 해소 못 한 GN 링크는 본문 추출을 건너뛴다.
     decode_failed: set = set()
     decoded = ({} if direct_only else
@@ -216,6 +252,8 @@ def run_fulltext(conn, limit: int | None = None, days: int | None = None,
         [(aid,) for aid in unresolved if aid in decode_failed],
     )
     targets = [(aid, u) for aid, u in targets if u and _GNEWS not in u]
+    mark_dead([aid for aid, u in targets if urlsplit(u).hostname in dead])   # GN 해소 후에야 호스트를 아는 기사
+    targets = [(aid, u) for aid, u in targets if urlsplit(u).hostname not in dead]
 
     # 2) 실제 URL만 병렬 본문 추출
     hosts = {urlsplit(url).hostname for _, url in targets}
@@ -259,9 +297,10 @@ def run_fulltext(conn, limit: int | None = None, days: int | None = None,
     conn.commit()
 
     stats["failure_reasons"] = dict(reasons)
-    log.info("본문 추출 완료 — 대상=%d  본문=%d  URL해소=%d  실패=%d  대기=%d  사유=%s",
+    log.info("본문 추출 완료 — 대상=%d  본문=%d  URL해소=%d  실패=%d  대기=%d  사유=%s  건너뜀(성공0 호스트)=%d %s",
              stats["total"], stats["extracted"], stats["resolved"], stats["failed"],
-             stats["deferred"], stats["failure_reasons"])
+             stats["deferred"], stats["failure_reasons"], stats["skipped_dead_host"],
+             sorted(dead)[:8])
     return stats
 
 

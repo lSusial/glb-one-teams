@@ -86,7 +86,9 @@ SPARSE_RESCUE_MIN_FILTER_SCORE = 5
 
 # ── 본문 추출(fulltext.py) ───────────────────────────────────────
 # prefilter 통과분만 원문 본문 추출(무료). 스니펫(~141B) 대신 본문으로 rank 품질↑.
-FULLTEXT_LIMIT   = 400       # 한 번 실행에 본문 추출할 최대 기사 수
+FULLTEXT_LIMIT   = 500       # 한 번 실행에 본문 추출할 최대 기사 수 — 11/24 400→500(keep 하루 ~700건, 노출 기사 본문률 60%→40% 하락)
+FULLTEXT_DEAD_HOST_DAYS = 14      # 이 기간에
+FULLTEXT_DEAD_HOST_MIN_TRIES = 8  # 이만큼 시도해 성공 0건인 호스트는 건너뜀(로이터·블룸버그·FT 페이월, 봇 차단 매체)
 PRIORITY_FULLTEXT_LIMIT = 60 # 1차 채점 후 상위 후보 본문 추가 확보 한도
 PRIORITY_FULLTEXT_MIN_SCORE = 50  # 관심 뉴스 하한 이상만 추가 확보·재채점
 FULLTEXT_WORKERS = 12        # 병렬 fetch 수

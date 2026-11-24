@@ -51,20 +51,26 @@ def all_context() -> str:
 # 국가 언급 앵커(국명·형용사·수도·대표 기관·통화·지수) — 영문 기준본(title_en·summary_en)에서 찾는다.
 # 주제국가가 비어 매체 국적으로 떨어진 기사가 그 나라를 한 번도 언급하지 않으면 해당 국가 기사가 아니다
 # (2026-10-08 Straits Times '호르무즈 유조선 공격'이 SG 탭에 노출). 9/23~10/8 배포본 134건 측정: 오탐 0.
+# 2026-11-24: 통화 단위·대표 금융사·현지 단위 추가 — 자기 나라 이름을 안 쓰는 현지 기사(라쿠텐증권 유출,
+# 인더스인드은행 CEO 해고, "Dollar hits 4-week peak against dong")가 GLOBAL로 빠져 국가 탭에서 사라졌다.
 _MENTION = {
     "GB": r"brit|\bu\.?k\.?\b|united kingdom|england|london|scotland|\bboe\b|\bfca\b|\bpra\b|ftse|sterling|\bgilts?\b",
     "US": (r"\bu\.?s\.?\b|united states|america|washington|new york|wall street|\bfed\b|federal|treasury|"
            r"\bsec\b|fdic|\bocc\b|\bhud\b|cfpb|nasdaq|s&p|\bdow\b|trump|white house|congress"),
-    "HK": r"hong kong|hkma|hang seng|hkex",
-    "CN": r"china|chinese|beijing|shanghai|shenzhen|pboc|yuan|renminbi|\brmb\b",
-    "JP": r"japan|tokyo|\bboj\b|bank of japan|nikkei|topix|\byen\b",
-    "SG": r"singapore|\bmas\b|\bsgx\b|straits",
-    "IN": r"india|\brbi\b|sebi|mumbai|delhi|rupee|sensex|nifty|\bnse\b|\bbse\b",
-    "VN": r"vietnam|viet nam|hanoi|ho chi minh|\bsbv\b",
+    "HK": r"hong kong|hkma|hang seng|hkex|hk\$",
+    "CN": r"china|chinese|beijing|shanghai|shenzhen|pboc|yuan|renminbi|\brmb\b|\bcsrc\b|xi jinping|alibaba|tencent",
+    "JP": r"japan|tokyo|\bboj\b|bank of japan|nikkei|topix|\byen\b|rakuten|mufg|mizuho|\bsmbc\b|sumitomo mitsui|nomura|daiwa|takaichi",
+    "SG": r"singapore|\bmas\b|\bsgx\b|straits|\bdbs\b|ocbc|\buob\b|temasek|\bsti\b|\bs\$",
+    "IN": (r"india|\brbi\b|sebi|mumbai|delhi|rupee|sensex|nifty|\bnse\b|\bbse\b|crore|lakh|₹|\bupi\b|"
+           r"hdfc|icici|\bsbi\b|indusind|kotak|axis bank|bajaj|\btata\b|reliance industries|adani|infosys|"
+           r"wipro|muthoot|manappuram|\bidbi\b|\biifl\b|equitas|paytm|sitharaman|\bnbfcs?\b|motilal oswal"),
+    "VN": (r"vietnam|viet nam|hanoi|ho chi minh|\bsbv\b|(?:the|vietnamese|against)\s+dong\b|\d\s*dong\b|\bvnd\b|"
+           r"vn-?index|vietcombank|vietinbank|\bbidv\b|techcombank|vpbank|vingroup|vinfast"),
     "MM": r"myanmar|burma|yangon|naypyi",
-    "ID": r"indonesia|jakarta|\bojk\b|rupiah|\bidx\b|bukopin|\bkbi\b|danantara",
-    "KH": r"cambodia|phnom penh|prasac|\briel",
-    "TH": r"thai|bangkok|baht",
+    "ID": (r"indonesia|jakarta|\bojk\b|rupiah|\bidx\b|bukopin|\bkbi\b|danantara|\bihsg\b|mandiri|"
+           r"bank rakyat|\bbca\b|\bbni\b|prabowo|purbaya|\brp\s?\d|triliun|miliar|\bumkm\b"),
+    "KH": r"cambodia|phnom penh|prasac|\briel|acleda|aba bank|\bkhr\b|hun manet|bakong",
+    "TH": r"thai|bangkok|baht|\bset index\b|kasikorn|\bkbank\b|siam commercial|krungthai|anutin",
     "LA": r"\blaos?\b|\blao\b|vientiane",
 }
 
