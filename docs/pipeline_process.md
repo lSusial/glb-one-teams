@@ -129,7 +129,7 @@ HTTP 상태와 추출 사유를 별도로 기록하고, 같은 호스트의 동�
 
 ### 4.3 채점·요약·분류
 
-`llm_ranker.run_rank()`는 `keep`, 대표 기사, `ai_score IS NULL` 항목을 최대 `RANK_LIMIT=700`건 분석한다. 본문이 있으면 본문을 사용하고 없으면 RSS 스니펫으로 폴백한다.
+`llm_ranker.run_rank()`는 `keep`, 대표 기사, `ai_score IS NULL` 항목을 최대 `RANK_LIMIT=1200`건 분석한다. 본문이 있으면 본문을 사용하고 없으면 RSS 스니펫으로 폴백한다.
 
 주요 산출물:
 

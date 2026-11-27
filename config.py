@@ -69,7 +69,7 @@ LLM_BATCH_MAX_WAIT_SEC = 24 * 3600   # 배치 최대 대기(초, API SLA=24h)
 #   피크일에만 최대 +600원 안팎(매일 아님, 평시엔 영향 거의 없음).
 PREFILTER_LIMIT = 2400       # 한 번 실행에 처리할 최대 기사 수(prefilter) — 10/14 1600→2400(Haiku 5.5 전환으로 비용 여력 생겨 백로그 흡수 확대)
 PREFILTER_SUMMARY_MAXLEN = 900  # prefilter 프롬프트에 넣는 RSS 요약 최대 길이(자) — 10/14 600→900(비용 여력 재투자, llm_prefilter.py에서 사용)
-RANK_LIMIT      = 900        # 한 번 실행에 처리할 최대 기사 수(ranker) — 10/14 700→900(Haiku 5.5 비용 여력으로 상향, 백로그 흡수)
+RANK_LIMIT      = 1200       # 한 번 실행에 처리할 최대 기사 수(ranker) — 10/14 700→900, 11/27 900→1200(11/26 keep 1009건 중 127건 미채점 → 흡수)
 
 # Ollama 로컬 LLM 엔드포인트 — rag_search.py(synthesize_answer)에서 사용
 OLLAMA_URL = "http://localhost:11434/api/chat"

@@ -52,7 +52,7 @@ fetch → keyword_filter(통과≥2, SOCIETY 독립경로) → dedup → prefilt
 | 메신저 | `broadcaster.py` | 🟡 Telegram 구현, 정기 발송 미가동·채널 확정 대기 |
 | 자동화 | — | 🔴 정기 실행 미구현(수동 1일 1회) |
 
-비용: 모델 Haiku, Message Batches(50%↓), `--days 2`, rank 본문 입력 1,200자(9/17 축소). 물량 한도 `PREFILTER_LIMIT=1600`·`RANK_LIMIT=700`·`FULLTEXT_LIMIT=400`·`DISPLAY_LINK_RESOLVE_LIMIT=150`.
+비용: 모델 Haiku, Message Batches(50%↓), `--days 2`, rank 본문 입력 1,200자(9/17 축소). 물량 한도 `PREFILTER_LIMIT=2400`·`RANK_LIMIT=1200`·`FULLTEXT_LIMIT=500`·`DISPLAY_LINK_RESOLVE_LIMIT=150`.
 
 **작업 방식(9/29~)**: 코드는 클라우드 세션(Claude Code on the web)에서 수정·PR 머지, 실행·DB는 맥북. 클라우드에서 코드를 바꾸면 맥북 실행 프롬프트를 함께 준다(`CLAUDE.md` "클라우드 세션 작업 규칙").
 
