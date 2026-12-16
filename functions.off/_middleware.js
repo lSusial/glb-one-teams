@@ -1,14 +1,13 @@
 // functions/_middleware.js — 사이트 전체 앞에서 도는 간단 접속 관문 (Cloudflare Pages Functions)
 //
-// - @kbfg.com 이메일 + 공용 비밀번호(env.GATE_PASSWORD)가 맞으면 30일 쿠키 발급 후 원래 주소로 이동
-// - 이메일은 형식(도메인)만 확인하고 어디에도 저장·기록하지 않는다
+// - 첫 방문: 쿠키가 없으면 비밀번호 창 → 공용 비밀번호(env.GATE_PASSWORD)가 맞으면 30일 쿠키 발급 후 원래 주소로 이동
+// - 재방문: 서명된 쿠키만 검증(비밀번호 재입력 없음)
 // - 비밀번호는 코드에 두지 않는다: wrangler pages secret put GATE_PASSWORD --project-name kb-global-daily
 // - 비밀번호가 설정되지 않았으면 전부 503 (열린 채로 배포되지 않도록)
 // - 쿠키 서명에 비밀번호를 쓰므로, 비밀번호를 바꾸면 전원 재로그인
 
 const DAYS = 30;                       // 로그인 유지 기간(발급 시점 기준 고정 만료)
 const COOKIE = '__Host-gate';
-const DOMAIN = '@kbfg.com';
 
 async function sign(secret, data) {
   const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret),
@@ -49,11 +48,9 @@ const loginPage = (err = '') => new Response(`<!doctype html>
 <form method="post">
   <span class="brand">KB</span>
   <h1>Global One Team</h1>
-  <p class="sub">Sign in with your @kbfg.com email.</p>
-  <label for="email">Email</label>
-  <input id="email" name="email" type="email" placeholder="name@kbfg.com" autocomplete="username" required autofocus>
+  <p class="sub">Enter the access password.</p>
   <label for="pw">Password</label>
-  <input id="pw" name="pw" type="password" autocomplete="current-password" required>
+  <input id="pw" name="pw" type="password" autocomplete="current-password" required autofocus>
   <button>Sign in</button>
   ${err ? `<p class="err">${err}</p>` : ''}
 </form>
@@ -70,9 +67,7 @@ export async function onRequest({ request, next, env }) {
   if (url.pathname === '/login') {
     if (request.method !== 'POST') return loginPage();
     const f = await request.formData().catch(() => new FormData());
-    const email = String(f.get('email') || '').trim().toLowerCase();
-    if (!email.endsWith(DOMAIN) || f.get('pw') !== secret)
-      return loginPage('Invalid email or password.');
+    if (f.get('pw') !== secret) return loginPage('Incorrect password.');
     const exp = String(Date.now() + DAYS * 864e5);
     const back = url.searchParams.get('return') || '/';
     return new Response(null, { status: 302, headers: {
