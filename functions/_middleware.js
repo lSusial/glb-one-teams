@@ -39,18 +39,21 @@ const loginPage = (err = '') => new Response(`<!doctype html>
   p.sub{margin:0 0 22px;color:#7A8699;font-size:13px}
   label{display:block;font-size:13px;font-weight:600;color:#33415C;margin:14px 0 6px}
   input{width:100%;font:inherit;padding:11px 14px;border:1px solid #E3E8F0;border-radius:12px;background:#fff;color:inherit}
+  .mask{-webkit-text-security:disc;text-security:disc}
   input:focus{outline:2px solid #FFB300;outline-offset:1px;border-color:transparent}
   button{width:100%;margin-top:22px;padding:12px;font:inherit;font-weight:700;border:0;border-radius:12px;
          background:#15294D;color:#fff;cursor:pointer}
   button:hover{background:#1E3565}
   .err{margin:14px 0 0;padding:9px 12px;border-radius:9px;background:#FDECEE;color:#E20817;font-size:13px}
 </style></head><body>
-<form method="post">
+<form method="post" autocomplete="off">
   <span class="brand">KB</span>
   <h1>Global One Team</h1>
   <p class="sub">Enter the access password.</p>
   <label for="pw">Password</label>
-  <input id="pw" name="pw" type="password" autocomplete="current-password" required autofocus>
+  <!-- type=password면 iOS/브라우저가 "암호 저장"을 띄우므로 text + 글자 가림 CSS로 처리 -->
+  <input id="pw" name="pw" type="text" class="mask" autocomplete="off" autocapitalize="off"
+         autocorrect="off" spellcheck="false" required autofocus>
   <button>Sign in</button>
   ${err ? `<p class="err">${err}</p>` : ''}
 </form>
