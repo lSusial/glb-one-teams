@@ -4,6 +4,7 @@
 // #datenav 컨테이너에 날짜 드롭다운을 그려서, 화면에서 직접 과거 날짜로 전환하게 한다.
 // (2026-09 UI 리디자인 때 빠졌던 날짜 선택 UI 복구 — 백엔드는 그대로였음)
 (function () {
+  var MIN_DATE = '2026-10-01';   // 날짜 선택기에 보여줄 가장 이른 날짜
   function init() {
     var host = document.getElementById('datenav');
     if (!host) return;
@@ -13,7 +14,10 @@
     fetch('archive/dates.json')
       .then(function (r) { return r.json(); })
       .then(function (dates) {
-        if (!Array.isArray(dates) || !dates.length) return;
+        if (!Array.isArray(dates)) return;
+        // 10월 이전 아카이브는 빠진 날짜가 많아 선택지에서 뺀다(2026-12-17 — 아카이브 파일은 그대로 둠)
+        dates = dates.filter(function (d) { return d >= MIN_DATE; });
+        if (!dates.length) return;
         var latest = dates[0]; // dates.json은 최신순
         if (!cur) staleBanner(latest, EN);
         var sel = document.createElement('select');
