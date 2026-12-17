@@ -2,6 +2,20 @@
 import re
 
 KANA_RE = re.compile(r'[\u3040-\u30ff]')
+# 한국어 기사체의 한 글자 약칭(美·中·英·前·向 등)만 허용하고, 그 밖의 한자는 번역 누락으로 본다
+# ('인력资源사회보장부', '证券거래소', '融資平台' — 2026-12 파일럿 피드백).
+_HANJA_OK = '美中日英印韓北獨佛露伊濠前現新舊向産行號對與野株銀比發'
+HANJA_LEAK_RE = re.compile(rf'(?![{_HANJA_OK}])[\u3400-\u9fff\uf900-\ufaff]')
+_HANJA_GLOSS_RE = re.compile(r'\([\u3400-\u9fff\uf900-\ufaff]{1,6}\)')   # '주(州)'처럼 괄호 병기는 정상
+
+
+def hanja_leak(text: str) -> bool:
+    return bool(HANJA_LEAK_RE.search(_HANJA_GLOSS_RE.sub('', text or '')))
+
+
+def foreign_script(text: str) -> bool:
+    """한국어 출력에 일본어 가나나 번역 안 된 한자가 섞였는지."""
+    return bool(KANA_RE.search(text or '') or hanja_leak(text))
 _MONTHS = 'January February March April May June July August September October November December'.split()
 _MOVE = re.compile(r'\b(?:down|up|fell|fall|drop|rose|rise|gain|lost|declin|slid|slump|plung|tumb|grew|growth|increas|decreas|jump|surg)', re.I)
 _PCT = re.compile(r'\d+(?:\.\d+)?\s*%')
@@ -73,6 +87,8 @@ def period_issues(source: str, output: str) -> list[str]:
 
 def korean_issues(source: str, output: str, *, headline: bool = False) -> list[str]:
     errors = ['한국어에 가나 혼입'] if KANA_RE.search(output or '') else []
+    if hanja_leak(output):
+        errors.append('한국어에 한자 혼입')
     if headline:
         errors += [f'수치 기간 누락: {p}' for p in period_issues(source, output)]
     return errors

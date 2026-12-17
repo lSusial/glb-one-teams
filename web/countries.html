@@ -238,7 +238,7 @@
     if (ind.kind === 'policy_rate' || ind.kind === 'bond10y') {
       const sub = ind.kind === 'bond10y' ? ' bn-sub' : '';
       let cls='flat', txt=EN?'No change':'변동 없음';
-      if (ind.change != null && ind.change !== 0) { const up = ind.change > 0; cls = up?'up':'down'; txt = `${up?'▲':'▼'} ${fnum(Math.abs(ind.change))}%p`; }
+      if (ind.change != null && ind.change !== 0 && !(ind.kind === 'bond10y' && Math.round(ind.change*100) === 0)) { const up = ind.change > 0; cls = up?'up':'down'; txt = ind.kind === 'bond10y' ? `${up?'▲':'▼'} ${Math.round(Math.abs(ind.change)*100)}bp` : `${up?'▲':'▼'} ${fnum(Math.abs(ind.change))}%p`; }
       return `<div class="bn${sub}"><div class="bn-l">${esc(indLabel(ind.label))}${noteEl}</div><div class="bn-v">${fnum(ind.value)}%</div><div class="bn-c ${cls}">${txt}</div></div>`;
     }
     const isFx = ind.kind === 'fx';

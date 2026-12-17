@@ -449,7 +449,8 @@ def run_rank(conn, provider: LLMProvider | None = None,
             # KB 미진출국 — 거점 맥락 없이 경량 프롬프트
             system = system_light
             user = f"매체: {r['media_name']}  국가: {r['cc']}\n{content_block}"
-        user = _published_line(r) + user
+        # 인도네시아식 금액(Rp 2.354 T)을 영어식으로 바꿔 넘긴다 — 모델이 그대로 'Rp 2.354 trillion'으로 옮겨 1,000배 오독되던 문제
+        user = numeric_guard.normalize_id_amounts(_published_line(r) + user)
         requests.append((cid, system, user, 700))
         row_by_id[cid] = r
 

@@ -29,6 +29,7 @@
 .ind-v{font-size:clamp(14px,2.2cqi,16px);font-weight:700;font-family:var(--f-en);font-variant-numeric:tabular-nums;color:var(--ink)}
 .chg{font-size:clamp(10px,1.5cqi,11.5px);font-weight:700;font-family:var(--f-en);font-variant-numeric:tabular-nums}
 .net{font-size:clamp(10.5px,1.6cqi,12px);font-weight:700;font-family:var(--f-en);font-variant-numeric:tabular-nums}
+.chg .lb,.net .lb{font-style:normal;font-weight:600;color:var(--faint);margin-right:3px;font-family:inherit}
 .up{color:#E20817}.dn{color:#1b64da}.flat{color:var(--faint)}
 .spark{display:block;width:100%;height:34px;margin-top:7px}
 .ind-flat{font-size:clamp(10px,1.5cqi,11.5px);color:var(--faint);margin-top:7px;font-family:var(--f-en)}
@@ -122,6 +123,7 @@
 
   // 기간 토글(1/3/6개월) — 서버는 최대 6개월(주봉) 전체를 내려주고, 여기서 최근 N일만 잘라 쓴다.
   let PERIOD = 180;
+  const perShort = () => EN ? ({30:'1M',90:'3M',180:'6M'})[PERIOD] : ({30:'1개월',90:'3개월',180:'6개월'})[PERIOD];
   const windowVals = (spark) => {
     if (!spark || !spark.length) return [];
     if (PERIOD >= 180) return spark.map(p => p.v);
@@ -157,13 +159,19 @@
       const name = EN ? c.name_en : c.name_ko;
       const rows = c.indicators.map(ind => {
         const klab = EN ? ind.label_kind_en : ind.label_kind_ko;
-        const chg = ind.change_pct;
-        const chgBadge = (chg != null && Math.abs(chg) >= 0.005)
-          ? `<span class="chg ${cls(chg)}">${sign(chg,2)}%</span>` : '';
+        // 금리(정책금리·국채)는 변화율(%)이 아니라 변동폭 bp로(4.89%→4.86%는 −0.61%가 아니라 −3bp) — 2026-12 파일럿 피드백
+        const isRate = ind.kind === 'policy_rate' || ind.kind === 'bond10y';
+        const chg = isRate ? (ind.change != null ? Math.round(ind.change * 100) : null) : ind.change_pct;
+        const chgTxt = isRate ? `${sign(chg,0)}bp` : `${sign(chg,2)}%`;
+        const chgBadge = (chg != null && Math.abs(chg) >= (isRate ? 1 : 0.005))
+          ? `<span class="chg ${cls(chg)}"><i class="lb">${EN?'1D':'전일'}</i>${chgTxt}</span>` : '';
         const vals = ind.kind === 'policy_rate' ? [] : windowVals(ind.spark);
-        const net = (vals.length >= 2 && vals[0]) ? (vals[vals.length-1] - vals[0]) / Math.abs(vals[0]) * 100 : null;
+        const net = vals.length < 2 ? null
+          : isRate ? Math.round((vals[vals.length-1] - vals[0]) * 100)
+          : (vals[0] ? (vals[vals.length-1] - vals[0]) / Math.abs(vals[0]) * 100 : null);
+        const netTxt = isRate ? `${Math.abs(net)}bp` : `${Math.abs(net).toFixed(1)}%`;
         const netBadge = (net != null)
-          ? `<span class="net ${cls(net)}">${net>=0?'▲':'▼'} ${Math.abs(net).toFixed(1)}%</span>` : '';
+          ? `<span class="net ${cls(net)}"><i class="lb">${perShort()}</i>${net>=0?'▲':'▼'} ${netTxt}</span>` : '';
         const sp = ind.kind === 'policy_rate'
           ? `<div class="ind-flat">${EN?'policy rate (step)':'정책금리 · 계단식'}</div>`
           : (spark(vals) || `<div class="ind-flat">${EN?'trend n/a':'추세 데이터 축적 중'}</div>`);
@@ -177,8 +185,8 @@
     }).join('');
     const perLabel = PERIOD===30 ? (EN?'1-month':'1개월') : PERIOD===90 ? (EN?'3-month':'3개월') : (EN?'6-month':'6개월');
     $('#note').innerHTML = EN
-      ? `<b>Trend</b> = weekly closes (${perLabel}). <b>Badge</b> next to value = change vs previous snapshot. Up in red, down in blue (KR convention). Indicators with no data are hidden.`
-      : `<b>추세선</b>은 주간 종가 기준(최근 ${perLabel}). 값 옆 <b>배지</b>는 직전 스냅샷 대비 등락. 상승 <span class="up">빨강</span> · 하락 <span class="dn">파랑</span>. 데이터 없는 지표는 표시하지 않습니다.`;
+      ? `<b>Trend</b> = weekly closes (${perLabel}). Badges: <b>1D</b> = change vs the previous day's snapshot, <b>${perShort()}</b> = change over the selected ${perLabel} period. Rates (policy rates, 10Y bonds) show changes in bp (0.01%p). Up in red, down in blue (KR convention). Indicators with no data are hidden.`
+      : `<b>추세선</b>은 주간 종가 기준(최근 ${perLabel}). 배지: <b>전일</b> = 전일(직전 수집일) 대비 등락, <b>${perShort()}</b> = 선택한 기간(${perLabel}) 동안의 변동폭. 금리(정책금리·국채 10년물)는 bp(0.01%p) 단위. 상승 <span class="up">빨강</span> · 하락 <span class="dn">파랑</span>. 데이터 없는 지표는 표시하지 않습니다.`;
   }
   renderGrid();
 

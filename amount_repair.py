@@ -106,7 +106,7 @@ def repair(conn, hold: dict, provider=None) -> list[str]:
                 valid = valid and isinstance(value, str)
             candidate[field] = value
         if (not valid or numeric_guard.bilingual_amount_issues(english, candidate)
-                or text_quality.KANA_RE.search(json.dumps(candidate,ensure_ascii=False))):
+                or text_quality.foreign_script(json.dumps(candidate,ensure_ascii=False))):
             log.append(f"실패 {typ} {cc} — 재번역 검증 불일치, 기존 브리핑 보존")
             continue
         for field in bad_fields:

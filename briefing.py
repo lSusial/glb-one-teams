@@ -791,8 +791,8 @@ def _quiz_issues(quiz: dict, source_text: str, source_date: str | None,
     ko_text = " ".join([quiz["question_ko"], *quiz["choices_ko"], quiz["explanation_ko"]])
     if _UNTRANSLATED_UNIT.search(ko_text):
         issues.append("한국어에 번역 안 된 단위")
-    if text_quality.KANA_RE.search(ko_text):
-        issues.append("한국어에 가나 혼입")
+    if text_quality.foreign_script(ko_text):
+        issues.append("한국어에 가나·한자 혼입")
     allowed_years = set(_YEAR.findall(source_text or "")) | ({source_date[:4]} if source_date else set())
     bad_years = set(_YEAR.findall(quiz["question_ko"] + " " + quiz["question_en"])) - allowed_years
     if bad_years:

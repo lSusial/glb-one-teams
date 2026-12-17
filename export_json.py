@@ -1890,7 +1890,7 @@ def export_markets(conn) -> dict:
     countries = []
     for cc in _PRESENCE_NAMES_KO:  # 진출 13개국 순서
         snap = conn.execute(
-            """SELECT kind, symbol, label, value, change_pct
+            """SELECT kind, symbol, label, value, change, change_pct
                FROM indicators WHERE date=? AND country=? ORDER BY kind""",
             (latest, cc),
         ).fetchall()
@@ -1911,6 +1911,7 @@ def export_markets(conn) -> dict:
                     "label_kind_en": _MARKETS_KIND_LABEL_EN[kind],
                     "value": round(r["value"], 6),
                     "change_pct": round(r["change_pct"], 2) if r["change_pct"] is not None else None,
+                    "change": round(r["change"], 6) if r["change"] is not None else None,   # 금리는 bp로 표시
                     "spark": spark,   # [{d, v}, ...] 최대 6개월 — 기간 토글(1/3/6개월)은 프런트에서 필터링
                 })
         if not inds:

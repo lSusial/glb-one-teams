@@ -262,7 +262,7 @@ def main() -> int:
             continue
         checked_quality.add(a.get('u'))
         for field in ('t','q','expanded_summary'):
-            if text_quality.KANA_RE.search(a.get(field) or ''):
+            if text_quality.foreign_script(a.get(field) or ''):
                 add('LANGUAGE_LEAK',f'[{f}:{w}] {field}: {short(a)}')
         periods = text_quality.period_issues(a.get('t_en') or '', a.get('t') or '')
         if periods:
@@ -274,7 +274,7 @@ def main() -> int:
             periods = text_quality.period_issues(source,h.get(field) or '')
             if periods:
                 add('PERIOD_MISSING',f'Top {i} {field}: {periods}')
-        if text_quality.KANA_RE.search(h.get('headline_ko') or ''):
+        if text_quality.foreign_script(h.get('headline_ko') or ''):
             add('LANGUAGE_LEAK',f'Top {i} headline_ko')
 
     # 2 STALE / 3 PREVIEW_SHOWN (국가 탭)
@@ -445,7 +445,7 @@ def main() -> int:
             add('STALE_DAILY_BRIEFING', f'{c["cc"]} 화면 {today} · 브리핑 {b["date"]}')
         elif b.get('status') == 'unavailable' or not (b.get('date') and (b.get('ko') or b.get('en'))):
             add('DAILY_BRIEFING_MISSING', f'{c["cc"]} 일일 브리핑 미갱신')
-        if text_quality.KANA_RE.search(b.get('ko') or ''):
+        if text_quality.foreign_script(b.get('ko') or ''):
             add('LANGUAGE_LEAK',f'국가 브리핑 {c["cc"]}')
         if b.get("ko") and b.get("en") and numeric_guard.bilingual_amount_issues(
                 {"summary": b["en"]}, {"summary": b["ko"]}):
@@ -457,7 +457,7 @@ def main() -> int:
         ko = {k: c.get(k) or ([] if k in ("issues", "keywords") else "") for k in fields}
         en = {k: c.get(k + "_en") or ([] if k in ("issues", "keywords") else "") for k in fields}
         differences = numeric_guard.bilingual_amount_issues(en, ko)
-        if text_quality.KANA_RE.search(json.dumps(ko,ensure_ascii=False)):
+        if text_quality.foreign_script(json.dumps(ko,ensure_ascii=False)):
             add('LANGUAGE_LEAK',f'주간 {c["cc"]}')
         if differences:
             add("AMOUNT_MISMATCH", f"주간 {c['cc']} ({c.get('week_start')}~{c.get('week_end')}) — "

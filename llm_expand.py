@@ -196,7 +196,8 @@ def run_expand(conn, provider: LLMProvider | None = None,
             blocks.append(f"Source {n} ({src['media_name']}): {src['title']}\n{snippets[n-1]}")
         if siblings:
             stats["synthesized"] += 1
-        user = _published_line(r) + f"매체: {r['media_name']}  국가: {r['cc']}\n" + "\n\n".join(blocks)
+        user = numeric_guard.normalize_id_amounts(   # Rp 2.354 T → Rp 2,354 trillion (llm_ranker와 같은 이유)
+            _published_line(r) + f"매체: {r['media_name']}  국가: {r['cc']}\n" + "\n\n".join(blocks))
         sys_prompt = _SYS_THIN if sum(len(s) for s in snippets) <= _THIN_SOURCE_MAXLEN else _SYS
         requests.append((cid, sys_prompt, user, 4000))
         row_by_id[cid] = r

@@ -22,7 +22,8 @@ PRESERVE_MONEY_PROMPT = (
     "exceed the target length rather than dropping its currency/unit or changing its notation."
     " Preserve exchange-rate direction: 'rupee at 95.22 per dollar' means 달러당 95.22루피, never 95.22달러. "
     "For percentage moves, preserve the stated month, year-on-year/month-on-month basis and trading session, "
-    "even if a headline becomes longer. Korean fields must contain natural Korean, with no Japanese kana."
+    "even if a headline becomes longer. Korean fields must contain natural Korean, with no Japanese kana and no Chinese characters: "
+    "write Chinese names and terms in Hangul (人力资源和社会保障部 → 인력자원사회보장부, 证券 → 증권)."
 )
 
 _UNITS = {"": 1, "m": 1e6, "million": 1e6, "bn": 1e9, "bil": 1e9, "bln": 1e9,
@@ -54,7 +55,36 @@ _RANGE_RE = re.compile(
 _PRICE_RANGE_RE = re.compile(rf"({_CUR_PRE})\s?(\d+(?:[,.]\d+)*)\s*[-–]\s*(\d+(?:[,.]\d+)*)(?![\d,.])")
 
 
+# 인도네시아식 금액(천 단위 '.', 소수점 ',' + triliun·miliar·juta·T·M)을 영어식으로 바꾼다.
+# LLM이 'Rp 2.354 T'(2,354조 루피아)를 'Rp 2.354 trillion'(1,000분의 1)으로, 'Rp464,7 Triliun'을
+# '46조 4,700억'(10분의 1)으로 옮긴 사례(2026-12 파일럿 피드백). 영어 단위(trillion 등)가 붙은
+# 금액과 쉼표 구분 'Rp 15,000'은 이미 영어식이라 건드리지 않는다.
+_ID_UNIT_EN = {"triliun": "trillion", "t": "trillion", "miliar": "billion", "m": "billion",
+               "juta": "million", "jt": "million"}
+_ID_AMOUNT_RE = re.compile(
+    r"(\bRp\.?\s?)?(\d+(?:[.,]\d+)*)\s?(triliun|miliar|juta|jt|T|M)(?![A-Za-z0-9])", re.I)
+# 단위 없는 점 구분 'Rp 18.395'(환율·가격)만. 'Rp 2.354 trillion'처럼 영어 단위가 붙으면 영어식 소수점이다.
+_ID_BARE_RP_RE = re.compile(r"(\bRp\.?\s?)(\d{1,3}(?:\.\d{3})+(?:,\d+)?)(?![\d.,])"
+                            r"(?!\s?-?(?:trillion|billion|million|bln|bil|bn|tn|mn|b|m)(?![A-Za-z]))", re.I)
+
+
+def _id_to_en_number(num: str) -> str:
+    return num.replace(".", "\0").replace(",", ".").replace("\0", ",")
+
+
+def normalize_id_amounts(text: str) -> str:
+    """'Rp 2.354 T' → 'Rp 2,354 trillion', 'Rp464,7 Triliun' → 'Rp464.7 trillion', 'Rp 18.395' → 'Rp 18,395'."""
+    def unit(m):
+        pre, num, u = m.groups()
+        if u.lower() in ("t", "m", "jt") and not pre:   # 단독 T·M은 Rp가 붙을 때만 금액 단위
+            return m[0]
+        return f"{pre or ''}{_id_to_en_number(num)} {_ID_UNIT_EN[u.lower()]}"
+    text = _ID_AMOUNT_RE.sub(unit, text or "")
+    return _ID_BARE_RP_RE.sub(lambda m: m[1] + _id_to_en_number(m[2]), text)
+
+
 def _expand_ranges(text: str) -> str:
+    text = normalize_id_amounts(text)
     text = _SCALE_ALIAS_RE.sub(lambda m: m[1] + _SCALE_ALIASES[m[2].lower()], text)
     def sub(m):
         pre, a, sep, pre2, b, unit = m.groups()
@@ -224,11 +254,49 @@ def usd_mismatch(source_text: str, output_text: str) -> bool:
     return _mismatch(usd_values(source_text), usd_values(output_text))
 
 
+# 통화 표기 없이 쓴 한국어 금액('11월 재정적자 46조 4,700억' — 원문은 Rp464.7 trillion).
+# 통화별 대조에서 빠지므로 원문의 모든 통화 금액과 값만 비교한다. 단위·조사·법 조항은 금액이 아니다.
+_KO_CURRENCY_WORDS = (r"홍콩\s?달러|싱가포르\s?달러|달러|루피아|루피|위안|엔|동|바트|파운드|유로|페소|링깃|타카"
+                      r"|짯|킵|리엘|원|USD|US\$|\$|Rp|[A-Z]{3}\b")
+_KO_COUNTERS = r"명|건|주|개|대|톤|배럴|가구|회|표|채|장|병|마리|배|평|곳|가지|년|달|일|시간|위|번|%|퍼센트|bp|bbl"
+
+
+def bare_ko_amounts(text: str) -> list[float]:
+    values = []
+    for m in re.finditer(_KO_AMOUNT, text or ""):
+        tail = text[m.end():m.end() + 10]
+        unit_end = m.start(1) + len(m.group(1).rstrip())
+        if (re.match(rf"\s*(?:천|백|[가-힣]{{0,5}}\s?(?:{_KO_CURRENCY_WORDS})|{_KO_COUNTERS})", tail)
+                or (m.start() and re.match(r"[A-Za-z]", text[m.start() - 1]))       # 'G7 경제국'
+                or re.match(r"[가-힣](?<![에의을를이가은는로도와과])", text[unit_end:unit_end + 1])):  # '경제'·'억제'
+            continue
+        if re.search(r"(?:달러|루피아|루피|위안|엔|동|바트|파운드|유로|페소|링깃|타카|원)\s*$", text[max(0, m.start() - 6):m.start()]):
+            continue   # '루피아 46조'처럼 통화가 앞에 온 경우는 통화별 대조가 맡는다
+        values.append(_ko_total(m))
+    return values
+
+
+def _bare_ko_mismatch(source_text: str, output_text: str) -> bool:
+    source = [v for vals in amount_values(source_text).values() for v in vals]
+    if not source:
+        return False
+    for value in bare_ko_amounts(output_text):
+        if any(abs(value - s) <= max(1, abs(s)) * 0.02 for s in source):
+            continue
+        # '301조 관세'(Section 301) 같은 법 조항 번호 — 정수 N조이고 원문에 N이 그냥 숫자로 있으면 금액 아님
+        n = value / 1e12
+        if n == int(n) and re.search(rf"(?<![\d.,]){int(n)}(?![\d.,]|\s*(?:trillion|triliun|tn)\b)", source_text or "", re.I):
+            continue
+        return True
+    return False
+
+
 def amount_mismatch(source_text: str, output_text: str) -> bool:
     """USD·INR·거점 통화 금액을 통화별로 각각 대조한다(usd_mismatch 확장). 한쪽이라도 어긋나면 True."""
     if (fx_quote_issues(source_text, output_text)
             or usd_mismatch(source_text, output_text)
-            or _mismatch(inr_values(source_text), inr_values(output_text))):
+            or _mismatch(inr_values(source_text), inr_values(output_text))
+            or _bare_ko_mismatch(source_text, output_text)):
         return True
     src, out = fx_values(source_text), fx_values(output_text)
     return any(_mismatch(src.get(code, []), vals) for code, vals in out.items())
