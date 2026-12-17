@@ -39,7 +39,10 @@ if ! .venv/bin/python -c "import sqlite3; from pathlib import Path; Path('main.p
 fi
 
 notify() {
-    .venv/bin/python scripts/tg_notify.py "$1" >>"$LOG" 2>&1 || true
+    # Telegram이 새벽에 'Connection reset'으로 자주 실패(2026-12-10·12·13) — 실패하면 맥 알림센터에라도 남긴다
+    if ! .venv/bin/python scripts/tg_notify.py "$1" >>"$LOG" 2>&1; then
+        osascript -e "display notification \"$(echo "$1" | head -2 | tr '"\n' "' ")\" with title \"glb-one-teams 파이프라인\" sound name \"Basso\"" >>"$LOG" 2>&1 || true
+    fi
 }
 
 run_step() {
@@ -65,7 +68,14 @@ ls -1t "$BACKUP_DIR"/news.db.daily-* 2>/dev/null | tail -n +6 | xargs -r rm -f
 
 # 2) 파이프라인 본체
 run_step "수집(main.py run)" .venv/bin/python main.py run
-run_step "AI 분석(main.py ai --days 2)" .venv/bin/python main.py ai --days 2
+# AI 단계는 로그 없이 중단된 적이 있다(2026-12-13 프리필터 직후 — 그날 화면은 전일 데이터 그대로).
+# 이미 처리된 기사는 건너뛰므로 다시 돌려도 안전하다 — 1분 뒤 1회 재시도.
+echo "▶ $(date '+%H:%M:%S') AI 분석(main.py ai --days 2)" | tee -a "$LOG"
+if ! .venv/bin/python main.py ai --days 2 >>"$LOG" 2>&1; then
+    echo "✗ AI 분석 1차 실패 — 60초 뒤 재시도" | tee -a "$LOG"
+    sleep 60
+    run_step "AI 분석 재시도(main.py ai --days 2)" .venv/bin/python main.py ai --days 2
+fi
 run_step "지표(main.py indicators)" .venv/bin/python main.py indicators
 
 # 지표 스파크라인(6개월 주간 추세)은 주 1회만 갱신하면 충분하다(일봉이 아닌 주봉 데이터).

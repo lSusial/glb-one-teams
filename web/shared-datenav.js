@@ -15,6 +15,7 @@
       .then(function (dates) {
         if (!Array.isArray(dates) || !dates.length) return;
         var latest = dates[0]; // dates.json은 최신순
+        if (!cur) staleBanner(latest, EN);
         var sel = document.createElement('select');
         sel.className = 'dnav-sel';
         sel.setAttribute('aria-label', EN ? 'Select date' : '날짜 선택');
@@ -33,6 +34,22 @@
         host.appendChild(sel);
       })
       .catch(function () { /* 아카이브 미제공(오프라인 등) → 선택기 미표시 */ });
+  }
+  // 새벽 정기 실행이 실패하면 화면이 전날 데이터로 남는다(2026-12-13) — 최신 화면에서 오늘(KST) 06시가
+  // 지났는데 최신 스냅샷이 오늘이 아니면 안내한다.
+  function staleBanner(latest, EN) {
+    var kst = new Date(Date.now() + 9 * 3600 * 1000);
+    var today = kst.toISOString().slice(0, 10);
+    if (latest >= today || kst.getUTCHours() < 6) return;
+    var hd = document.querySelector('.hd');
+    if (!hd) return;
+    var b = document.createElement('div');
+    b.setAttribute('role', 'status');
+    b.style.cssText = 'margin:8px 0 4px;padding:9px 12px;border-radius:10px;background:#FFF4D6;color:#7A5200;font-size:12.5px;line-height:1.5';
+    b.textContent = EN
+      ? '⚠ Today\'s update is delayed. This page shows data as of ' + latest + '.'
+      : '⚠ 오늘 데이터 갱신이 지연되고 있습니다. 현재 화면은 ' + latest + ' 기준입니다.';
+    hd.insertAdjacentElement('afterend', b);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
   else init();

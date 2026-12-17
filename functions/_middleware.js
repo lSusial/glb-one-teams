@@ -24,9 +24,9 @@ async function hasValidCookie(cookie, secret) {
 
 // 로그인 전에는 shared-tokens.css도 관문 뒤라 못 불러오므로 토큰 값을 인라인으로 둔다
 const loginPage = (err = '') => new Response(`<!doctype html>
-<html lang="en"><head><meta charset="utf-8">
+<html lang="ko"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Sign in · KB Global One Team</title>
+<title>로그인 · KB Global One Team</title>
 <style>
   *{box-sizing:border-box}
   body{margin:0;min-height:100vh;display:grid;place-items:center;padding:20px;background:#FBFCFE;color:#152048;
@@ -44,17 +44,19 @@ const loginPage = (err = '') => new Response(`<!doctype html>
   button{width:100%;margin-top:22px;padding:12px;font:inherit;font-weight:700;border:0;border-radius:12px;
          background:#15294D;color:#fff;cursor:pointer}
   button:hover{background:#1E3565}
+  .help{margin:16px 0 0;color:#7A8699;font-size:12px;text-align:center}
   .err{margin:14px 0 0;padding:9px 12px;border-radius:9px;background:#FDECEE;color:#E20817;font-size:13px}
 </style></head><body>
 <form method="post" autocomplete="off">
   <span class="brand">KB</span>
   <h1>Global One Team</h1>
-  <p class="sub">Enter the access password.</p>
-  <label for="pw">Password</label>
+  <p class="sub">접속 비밀번호를 입력하세요.<br>Enter the access password.</p>
+  <label for="pw">비밀번호 · Password</label>
   <!-- type=password면 iOS/브라우저가 "암호 저장"을 띄우므로 text + 글자 가림 CSS로 처리 -->
   <input id="pw" name="pw" type="text" class="mask" autocomplete="off" autocapitalize="off"
          autocorrect="off" spellcheck="false" required autofocus>
-  <button>Sign in</button>
+  <button>입장 · Sign in</button>
+  <p class="help">비밀번호는 담당자에게 문의하세요. · Ask the site owner for the password.</p>
   ${err ? `<p class="err">${err}</p>` : ''}
 </form>
 </body></html>`, {
@@ -70,7 +72,7 @@ export async function onRequest({ request, next, env }) {
   if (url.pathname === '/login') {
     if (request.method !== 'POST') return loginPage();
     const f = await request.formData().catch(() => new FormData());
-    if (f.get('pw') !== secret) return loginPage('Incorrect password.');
+    if (f.get('pw') !== secret) return loginPage('비밀번호가 올바르지 않습니다. · Incorrect password.');
     const exp = String(Date.now() + DAYS * 864e5);
     const back = url.searchParams.get('return') || '/';
     return new Response(null, { status: 302, headers: {
