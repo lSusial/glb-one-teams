@@ -403,7 +403,8 @@
       wrap.addEventListener('mouseleave', () => { paused = false; });
     }
     wrap.addEventListener('pointerdown', () => { paused = true; });
-    wrap.addEventListener('pointerup', () => { resumeAt = performance.now() + 2500; });
+    // 터치 스와이프는 pointerup 대신 pointercancel로 끝난다 — 안 받으면 한 번 밀고 나서 영영 멈춘다.
+    ['pointerup', 'pointercancel'].forEach((t) => wrap.addEventListener(t, () => { resumeAt = performance.now() + 2500; }));
     // 마우스는 스와이프가 안 돼 화면 폭만큼(3~4개)만 보였다(2026-11 설문) — 드래그로 넘긴다.
     const wrapAround = () => { const half = track.scrollWidth / 2;
       if (half > 0 && wrap.scrollLeft >= half) wrap.scrollLeft -= half;
@@ -422,12 +423,16 @@
       if (dragX === null) return;
       dragX = null; wrap.style.cursor = 'grab'; if (!canHover) return; paused = wrap.matches(':hover');
     });
+    // 위치는 소수로 따로 쌓는다 — 배율 1 화면(일반 PC 모니터)은 scrollLeft가 정수로 잘려 += 0.4가 계속 0이 됐다(2026-12-18).
+    let pos = 0;
     function step(now){
       if (paused && resumeAt && now >= resumeAt) { paused = false; resumeAt = 0; }
       if (!paused) {
-        wrap.scrollLeft += 0.4;
+        if (Math.abs(wrap.scrollLeft - pos) >= 1) pos = wrap.scrollLeft;   // 사용자가 밀어 둔 위치에서 이어간다
+        pos += 0.4;
         const half = track.scrollWidth / 2;
-        if (half > 0 && wrap.scrollLeft >= half) wrap.scrollLeft -= half;
+        if (half > 0 && pos >= half) pos -= half;
+        wrap.scrollLeft = pos;
       }
       requestAnimationFrame(step);
     }
