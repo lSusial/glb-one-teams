@@ -45,7 +45,6 @@ const loginPage = (err = '', hint = '') => new Response(`<!doctype html>
   button{width:100%;margin-top:22px;padding:12px;font:inherit;font-weight:700;border:0;border-radius:12px;
          background:#15294D;color:#fff;cursor:pointer}
   button:hover{background:#1E3565}
-  .help{margin:16px 0 0;color:#7A8699;font-size:12px;text-align:center}
   .err{margin:14px 0 0;padding:9px 12px;border-radius:9px;background:#FDECEE;color:#E20817;font-size:13px}
 </style></head><body>
 <form method="post" autocomplete="off">
@@ -57,7 +56,6 @@ const loginPage = (err = '', hint = '') => new Response(`<!doctype html>
   <input id="pw" name="pw" type="text" class="mask" autocomplete="off" autocapitalize="off"
          autocorrect="off" spellcheck="false" required autofocus>
   <button>입장 · Sign in</button>
-  <p class="help">비밀번호는 담당자에게 문의하세요. · Ask the site owner for the password.</p>
   ${err ? `<p class="err">${err}</p>` : ''}
 </form>
 </body></html>`, {
