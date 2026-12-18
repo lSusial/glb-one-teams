@@ -4,5 +4,13 @@
 <!-- 진입 게이트: / 로 들어오면 인트로를 태우고, 인트로가 끝나면 brief.html 로 넘긴다.
      ?date/?lang 은 그대로 넘겨 아카이브·영문 진입이 이어지게 한다.
      /brief 로 직접 들어오는 경로(북마크·텔레그램 링크)는 인트로를 타지 않는다. -->
-<meta http-equiv="refresh" content="0;url=intro.html">
-<script>location.replace("intro.html" + (location.search || ""))</script>
+<!-- 인트로는 하루(KST)에 한 번만 — 오늘 이미 봤으면 홈으로 바로(2026-12-18). 저장소를 못 쓰는 환경은 인트로로. -->
+<noscript><meta http-equiv="refresh" content="0;url=intro.html"></noscript>
+<script>
+  (function () {
+    var today = new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10);
+    var seen = null;
+    try { seen = localStorage.getItem('introSeen'); } catch (e) {}
+    location.replace((seen === today ? 'brief.html' : 'intro.html') + (location.search || ''));
+  })();
+</script>

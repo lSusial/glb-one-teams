@@ -29,6 +29,8 @@
     var TARGET = 'brief.html' + (location.search || '');
     var EN = new URLSearchParams(location.search).get('lang') === 'en';
     var done = false;
+    // 오늘 인트로를 봤다고 기록 — index.html이 같은 날 다시 들어오면 건너뛴다
+    try { localStorage.setItem('introSeen', new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10)); } catch (e) {}
     function go(){ if (done) return; done = true; location.replace(TARGET); }
     var v = document.getElementById('v');
     v.muted = true;  // iOS는 muted 속성만으로는 무음 판정이 안 될 때가 있어 속성값도 직접 둔다
