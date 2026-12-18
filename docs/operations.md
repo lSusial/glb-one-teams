@@ -14,6 +14,7 @@ python main.py export              # data/export/*.json + 화면 HTML 생성
 python main.py quality             # 국가·소스 수율, 본문률, 점수 집중, 근거 강도 경보(무료)
 python3 eval/display_audit.py      # 표시 감사(읽기 전용 리포트) — 요약 없음·오래된 기사·오묶음·관련링크 무관 등. deploy_web.sh가 export 직후 자동 실행
 ./deploy_web.sh                    # export + wrangler pages deploy (= 아래 한 줄)
+./deploy_web.sh --quick            # 화면·문구·비밀번호 화면 등 코드만 고쳤을 때: export(직전 보류 기사 제외) + 배포만, 점검·AI 재보정 생략
 wrangler pages deploy data/export --project-name kb-global-daily --commit-dirty=true
 ```
 

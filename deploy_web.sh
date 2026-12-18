@@ -1,17 +1,32 @@
 #!/usr/bin/env bash
 # 맥북에서 정적 화면(data/export)을 오라클 서버에 올리고 웹서버로 띄운다.
 #   사용법: ./deploy_web.sh [PORT]      (기본 8080)
+#           ./deploy_web.sh --quick     화면·문구·비밀번호 화면처럼 코드만 고쳤을 때 — 화면 생성 + 배포만
+#             (품질 점검·표시 감사·AI 재보정 생략. 직전 배포의 보류 기사는 그대로 뺀다.
+#              새 기사·지표를 받은 직후에는 쓰지 말 것 — 그때는 옵션 없이 실행)
 # 화면은 자기완결 HTML(데이터 임베드)이라 서버는 파일만 서빙하면 된다.
 # 주의: 접속하려면 오라클 보안목록(Ingress)과 인스턴스 방화벽에 해당 포트가 열려 있어야 함.
 set -eo pipefail   # wrangler 실패가 `| tail` 뒤에 가려져 "완료"로 끝나던 문제(2026-10-22 launchd PATH 누락)
 
 SSH_KEY="$HOME/workspace/ssh-key-2026-06-25-4.key"
 REMOTE="ubuntu@168.107.56.139"
+QUICK=0
+if [ "${1:-}" = "--quick" ]; then QUICK=1; shift; fi
 PORT="${1:-8080}"
 DIR="$(cd "$(dirname "$0")" && pwd)"
 
-echo "▶ [1/2] 최신 화면 생성 (export)..."
 cd "$DIR"
+if [ "$QUICK" = "1" ]; then
+    echo "▶ [1/2] 최신 화면 생성 (export, --quick: 점검 생략)..."
+    # 직전 정식 배포에서 보류한 기사는 계속 뺀다(빼지 않으면 감사 없이 다시 노출됨)
+    LAST_HOLD="$(ls -t data/logs/hold-*.json 2>/dev/null | head -1 || true)"
+    if [ -n "$LAST_HOLD" ]; then
+        .venv/bin/python main.py export --hold "$LAST_HOLD"
+    else
+        .venv/bin/python main.py export
+    fi
+else
+echo "▶ [1/2] 최신 화면 생성 (export)..."
 .venv/bin/python main.py export
 
 echo ""
@@ -37,6 +52,7 @@ $(.venv/bin/python -c 'import json,sys; print("\n".join(json.load(open(sys.argv[
 상세: $HOLD" || true
     fi
 fi
+fi   # QUICK
 echo ""
 
 # ── Oracle Cloud 동기화 임시 비활성화 (SSH 22번 포트 타임아웃, 2026-08-24) ──
