@@ -695,11 +695,19 @@ def _related_links(a, synth_links, siblings, members, conn=None) -> list[dict]:
     self_title = (a["title_ko"] if "title_ko" in keys else None) or a["title"]
     rl = [{"t": self_title[:100], "t_en": _t_en(a)[:100], "u": a["link"], "src": a["media_name"]}]
     seen = {a["link"]}
+    # 같은 매체·같은 제목은 주소가 달라도 같은 기사다 — 직접 피드 링크와 Google News 경유 링크로
+    # 두 번 수집된 VnExpress 기사가 관련 기사에 똑같이 2개 떴다(2026-12-18 VN 중심환율).
+    def title_keys(src, *titles):
+        src = (src or "").strip().lower()
+        return {(src, k) for t in titles if (k := re.sub(r"\W+", " ", (t or "").lower()).strip())}
+    seen_titles = title_keys(a["media_name"], self_title, _t_en(a))
 
     def add(t, u, src, t_en=None):
-        if u and u not in seen:
-            seen.add(u)
-            rl.append({"t": (t or "")[:100], "t_en": (t_en or t or "")[:100], "u": u, "src": src})
+        if not u or u in seen or title_keys(src, t, t_en) & seen_titles:
+            return
+        seen.add(u)
+        seen_titles.update(title_keys(src, t, t_en))
+        rl.append({"t": (t or "")[:100], "t_en": (t_en or t or "")[:100], "u": u, "src": src})
 
     for x in (synth_links or []):
         if not conn or not x.get("u"):
