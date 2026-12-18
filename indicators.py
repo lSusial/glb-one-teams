@@ -15,6 +15,7 @@ MMK 주의: open.er-api의 MMK는 미얀마 중앙은행 공식환율이며 시�
 from __future__ import annotations
 
 import logging
+import re
 from datetime import date, datetime, timezone
 
 import requests
@@ -105,6 +106,70 @@ def _write_policy_rates(conn, snap_date: str, fetched_at: str) -> int:
     return n
 
 
+# ── 정책금리 표 낡음 감지 ──
+# POLICY_RATES는 손으로 관리해 결정이 나도 아무도 모르면 그대로 남는다(2026-12 파일럿 피드백:
+# BI-Rate 11·12월 인상, RBI·Fed·HKMA 12월 인상이 한꺼번에 미반영). 수집 기사 제목에서
+# 중앙은행의 '결정' 기사를 찾아 금리 수치가 표와 다르면 경고만 한다(자동 수정은 하지 않음).
+_CB_NAMES = {
+    "US": r"\bFed\b|Federal Reserve|FOMC",
+    "GB": r"Bank of England|\bBoE\b|\bBOE\b",
+    "HK": r"\bHKMA\b",
+    "CN": r"\bPBOC\b|\bPBoC\b|People'?s Bank of China",
+    "JP": r"Bank of Japan|\bBOJ\b|\bBoJ\b",
+    "IN": r"\bRBI\b|Reserve Bank of India",
+    "VN": r"State Bank of Vietnam|\bSBV\b",
+    "ID": r"Bank Indonesia|\bBI[ -]?Rate\b|suku bunga acuan",
+    "MM": r"Central Bank of Myanmar|\bCBM\b",
+    "TH": r"Bank of Thailand|\bBOT\b|\bBoT\b",
+}
+_DECISION = re.compile(r"\b(?:raise[sd]?|hike[sd]?|lift(?:s|ed)?|cut(?:s)?|lower(?:s|ed)?|hold(?:s)?|held|keep(?:s)?|kept"
+                       r"|maintain(?:s|ed)?|leave[s]?|left|naik(?:kan)?|kerek|turun(?:kan)?|tahan|pertahankan)\b", re.I)
+_FORECAST = re.compile(r"\b(?:expect\w*|seen|poised|likely|set to|may|might|could|would|forecast\w*|predict\w*|bets?"
+                       r"|poll|preview|ahead of|odds|proyeksi|diperkirakan|prediksi|bakal|akan|ramal\w*|konsensus"
+                       r"|consensus|outlook|if|plans?|planning|eyes|mulls|weighs|consider\w*|ready|next (?:week|month|meeting)|sources|reports?|will|set for|signals? (?:\w+ ){0,2}(?:rate )?(?:hike|cut)|to (?:hike|raise|cut|lower|hold|keep)|projection\w*)\b|\?", re.I)
+_RATE_AFTER = re.compile(r"(?<!\bup )\b(?:to|at|jadi|menjadi|ke|level)\s+(\d+(?:[.,]\d+)?)\s*(?:%|percent|per cent|persen)?"
+                         r"(?:\s*(?:-|–|to)\s*(\d+(?:[.,]\d+)?))?\s*(?:%|percent|per cent|persen)", re.I)
+
+
+def _title_rate(cc: str, title: str) -> float | None:
+    """cc 중앙은행의 결정 기사 제목에서 새 금리(범위면 상단). 전망·예상 기사, 다른 중앙은행이 주어인
+    기사('HKMA Lifts ... With Fed'), 은행명보다 앞에 나온 수치('Inflation Holds at 3.6% as BoE ...')는 None."""
+    if _FORECAST.search(title):
+        return None
+    hits = {c: m.start() for c, pat in _CB_NAMES.items() if (m := re.search(pat, title))}
+    if cc not in hits or min(hits, key=hits.get) != cc:
+        return None
+    tail = title[hits[cc]:]
+    m = _RATE_AFTER.search(tail)
+    if not _DECISION.search(title) or not m:   # 동사는 앞에 올 수 있다('BI Naikkan BI Rate jadi 6,25%')
+        return None
+    return float((m.group(2) or m.group(1)).replace(",", "."))
+
+
+def stale_policy_rates(conn, days: int = 21, min_articles: int = 2) -> list[dict]:
+    """표의 결정일(as_of) 이후 기사 2건 이상이 표와 다른 금리 결정을 보도하면 [{cc, table, found, ...}]."""
+    rows = conn.execute(
+        "SELECT title, title_en, substr(published_at,1,10) d FROM articles_raw "
+        "WHERE published_at >= date('now', ?)", (f"-{days} days",)).fetchall()
+    out = []
+    for cc, spec in config.POLICY_RATES.items():
+        found: dict[float, dict] = {}   # 금리 → {제목: 게시일}
+        for title, title_en, d in rows:
+            if not d or d < spec["as_of"]:
+                continue
+            for t in {title or "", title_en or ""}:
+                rate = _title_rate(cc, t)
+                if rate is not None and 0 < rate < 30 and abs(rate - spec["value"]) > 1e-6:
+                    found.setdefault(rate, {})[t[:90]] = d
+        # 여러 번 바뀌었으면(11월 6.00 → 12월 6.25) 가장 최근 보도된 값
+        for rate, titles in sorted(found.items(), key=lambda kv: max(kv[1].values()), reverse=True):
+            if len(titles) >= min_articles:
+                out.append({"cc": cc, "table": spec["value"], "as_of": spec["as_of"], "found": rate,
+                            "n": len(titles), "sample": max(titles, key=titles.get)})
+                break
+    return out
+
+
 def fetch_indicators(conn, snapshot_date: str | None = None) -> dict:
     """config.INDICATOR_MAP·POLICY_RATES·BOND10Y_MAP 기준으로 환율·지수·정책금리·
     국채금리를 수집해 indicators 테이블에 upsert."""
@@ -175,6 +240,9 @@ def fetch_indicators(conn, snapshot_date: str | None = None) -> dict:
             stats["bond10y"] += 1
 
     conn.commit()
+    for st in stale_policy_rates(conn):
+        log.warning("정책금리 표 확인 필요 — %s 표 %.2f%%(%s) · 이후 기사 %d건은 %.2f%%: %s",
+                    st["cc"], st["table"], st["as_of"], st["n"], st["found"], st["sample"])
     log.info(
         "지표 수집 완료 — 환율=%d  지수=%d(스킵=%d)  정책금리=%d  국채금리=%d(스킵=%d)",
         stats["fx"], stats["index"], stats["index_skipped"],

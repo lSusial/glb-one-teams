@@ -34,6 +34,8 @@ LLM 호출·DB 쓰기 없음. export 직후 돌린다:
                        (2026-10-07 CN 희토류 유예 '2025-11-10 만료' — 실제 2026, 연도 오류). 과거형 배경 날짜는 제외
  21 CATEGORY_MISMATCH  지정학(geopolitics) 분류인데 본문에 지정학 신호(전쟁·제재·관세·선거·군사 등)가 없음
                        (2026-10-08 KB은행 협동조합 인수설 부인 = 지배구조·규제 기사가 markets+geopolitics)
+ 22 POLICY_RATE_STALE  정책금리 표(config.POLICY_RATES) 결정일 이후 기사 2건 이상이 다른 금리 결정을 보도
+                       (2026-12 파일럿 피드백 — BI-Rate 11·12월 인상 등 4개국 미반영)
 등급: BLOCKING(--strict 시 배포 차단) = 탑이슈 출처 무결성·금액 오류·쓰레기 제목. 나머지는 검토 경고.
 STALE_DAILY_BRIEFING / DAILY_BRIEFING_MISSING: 화면 기준일과 다른 일일 브리핑·미갱신 상태 경고.
 '점검 통과'가 '정확함'을 뜻하진 않는다 — 규칙으로 잡히는 결함만 센다.
@@ -55,6 +57,7 @@ sys.path.insert(0, str(ROOT))
 import config  # noqa: E402
 import db  # noqa: E402
 import export_json  # noqa: E402
+import indicators  # noqa: E402
 import llm_dedup as L  # noqa: E402
 import numeric_guard  # noqa: E402
 import text_quality  # noqa: E402
@@ -481,6 +484,11 @@ def main() -> int:
             if lag is not None and lag > 13:   # 주 1회 백필이면 정상 최대 13일
                 add("STALE_SPARK", f"{c['cc']} {i.get('label')} 마지막 {sp[-1]['d']} ({lag}일 전)")
 
+    # 22 POLICY_RATE_STALE — 정책금리 표(config.POLICY_RATES)가 수집 기사의 금리 결정과 다름
+    for st in indicators.stale_policy_rates(conn):
+        add("POLICY_RATE_STALE", f"{st['cc']} 표 {st['table']:.2f}%({st['as_of']}) · 이후 기사 {st['n']}건 "
+            f"{st['found']:.2f}% — config.POLICY_RATES 확인: {st['sample']}")
+
     # 17 SUPERSEDED — export와 같은 규칙(llm_dedup.superseded_ids)으로 국가 탭별 재확인
     by_tab: dict[str, list] = {}
     for w, cc, a in tabs:
@@ -535,7 +543,7 @@ def main() -> int:
              "SELF_TITLE_MISMATCH", "HIGHLIGHT_SOURCE_MISSING", "HIGHLIGHT_SOURCE_INVALID",
              "AMOUNT_MISMATCH", "STALE_WEEKLY", "STALE_SPARK", "SUPERSEDED", "KO_MISSING",
              "SOURCE_AMOUNT_CONFLICT", "PAST_DEADLINE", "CATEGORY_MISMATCH", "LANGUAGE_LEAK", "PERIOD_MISSING",
-             "STALE_DAILY_BRIEFING", "DAILY_BRIEFING_MISSING"]
+             "STALE_DAILY_BRIEFING", "DAILY_BRIEFING_MISSING", "POLICY_RATE_STALE"]
     print(f"표시 감사 — 기준일 {today} · 카드 {len(cards)}장 (국가탭 {len(tabs)}장) · export={export_dir}")
     print("-" * 78)
     for k in order:
