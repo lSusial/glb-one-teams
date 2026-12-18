@@ -360,6 +360,11 @@
   + '</g></symbol>'
   + '</defs></svg>';
 
+  // 원형 국기(fl-*)에 옅은 남색 테두리 — 흰 부분이 많은 국기(인도네시아·일본·싱가포르 등)가 흰 배경에
+  // 묻혀 구분이 안 되던 문제(2026-12-18 파일럿 피드백, 홈 탑이슈). 사각 국기(flr-*)는 그대로.
+  SPRITE = SPRITE.replace(/(<symbol id="fl-[^"]+" viewBox="0 0 40 40">[\s\S]*?)<\/symbol>/g,
+    '$1<circle cx="20" cy="20" r="19.3" fill="none" stroke="#15294D" stroke-opacity=".18" stroke-width="1.4"/></symbol>');
+
   var s = document.currentScript;
   if (s && s.insertAdjacentHTML) {
     s.insertAdjacentHTML('afterend', SPRITE);
