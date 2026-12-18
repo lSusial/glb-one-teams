@@ -33,6 +33,8 @@ const loginPage = (err = '') => new Response(`<!doctype html>
        font:15px/1.6 'Pretendard Variable',Pretendard,-apple-system,BlinkMacSystemFont,'Segoe UI','Apple SD Gothic Neo','Malgun Gothic',sans-serif}
   form{width:100%;max-width:360px;background:#fff;border-radius:22px;padding:32px 28px;
        box-shadow:0 2px 16px rgba(20,32,72,.055),0 1px 3px rgba(20,32,72,.04)}
+  .brand{cursor:pointer;user-select:none}
+  .hint{margin-left:8px;font-size:12px;color:#7A8699;font-weight:600}
   .brand{display:inline-block;background:#FFB300;color:#15294D;font-weight:700;font-size:12px;
          letter-spacing:.04em;border-radius:9px;padding:3px 10px}
   h1{font-size:20px;margin:12px 0 4px;color:#15294D}
@@ -48,7 +50,7 @@ const loginPage = (err = '') => new Response(`<!doctype html>
   .err{margin:14px 0 0;padding:9px 12px;border-radius:9px;background:#FDECEE;color:#E20817;font-size:13px}
 </style></head><body>
 <form method="post" autocomplete="off">
-  <span class="brand">KB</span>
+  <span class="brand" id="kb" title="KB">KB</span><span class="hint" id="hint"></span>
   <h1>Global One Team</h1>
   <p class="sub">접속 비밀번호를 입력하세요.<br>Enter the access password.</p>
   <label for="pw">비밀번호 · Password</label>
@@ -59,6 +61,13 @@ const loginPage = (err = '') => new Response(`<!doctype html>
   <p class="help">비밀번호는 담당자에게 문의하세요. · Ask the site owner for the password.</p>
   ${err ? `<p class="err">${err}</p>` : ''}
 </form>
+<script>
+  // KB 배지를 누르면 비밀번호 안내를 받아 옆에 표시(파일럿 편의 — 값은 코드가 아니라 서버 설정에서 온다)
+  document.getElementById('kb').addEventListener('click', function () {
+    fetch('/login-hint', { cache: 'no-store' }).then(function (r) { return r.text(); })
+      .then(function (t) { document.getElementById('hint').textContent = t; });
+  });
+</script>
 </body></html>`, {
   status: err ? 401 : 200,
   headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' },
@@ -68,6 +77,13 @@ export async function onRequest({ request, next, env }) {
   const secret = env.GATE_PASSWORD;
   if (!secret) return new Response('Not configured', { status: 503 });
   const url = new URL(request.url);
+
+  // 로그인 화면 KB 배지 클릭 시 비밀번호 안내(쿠키 없이 접근 가능, 캐시 금지)
+  if (url.pathname === '/login-hint') {
+    return new Response(`password : ${secret}`, {
+      headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' },
+    });
+  }
 
   if (url.pathname === '/login') {
     if (request.method !== 'POST') return loginPage();
