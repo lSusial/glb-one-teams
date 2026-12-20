@@ -414,6 +414,8 @@ def _daily_highlights(conn) -> list:
         # 저장된 국가 태그도 헤드라인 언급으로 검증(생성 시점 검증이 없던 기존 데이터 포함)
         item["country_codes"] = kb_network.headline_codes(item.get("country_codes"), item.get("headline_en"),
                                                          item.get("headline_ko"))
+        if all(c in config.NON_PRESENCE_CODES for c in item["country_codes"]):
+            continue   # 미진출국 단독 항목(12/21 캐나다 앨버타주 해킹 CA)
         # 보류 export: 근거 기사가 보류됐거나 원래 없던 항목은 출처 없는 핵심이 되므로 뺀다
         if _HOLD_ACTIVE and (not source_articles or len(source_articles) < len(set(item.get("source_article_ids") or []))):
             continue

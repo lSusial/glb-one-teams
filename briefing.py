@@ -535,6 +535,9 @@ def _validate_highlight_sources(items: list, rows, limit: int) -> list[dict]:
         codes = sorted(src_ccs - {"GLOBAL"}) or ["GLOBAL"]
         # 근거 기사의 주제국가가 틀린 경우(말레이시아 기사 → ID 등)를 헤드라인 언급으로 한 번 더 거른다
         codes = kb_network.headline_codes(codes, en_head, ko_head)
+        if all(c in config.NON_PRESENCE_CODES for c in codes):
+            log.warning("글로벌 핵심 미진출국 단독 항목 — 제외: %s", ko_head[:80])
+            continue
         if codes != item.get("country_codes"):
             log.info("글로벌 핵심 국가 태그 %s → %s: %s", item.get("country_codes"), codes,
                      item.get("headline_ko", "")[:60])
@@ -583,6 +586,45 @@ def _drop_repeats(items: list, prev: list) -> list:
         kept_tok.append(tok)
         kept_ids |= ids
     return kept
+
+
+_SYSTEM_SAME_EVENT = (
+    "You check a numbered list of news headlines for duplicates. Two items are the SAME EVENT if they report "
+    "the same underlying action or incident — e.g. one sanctions announcement that names firms in several "
+    "countries, one central-bank decision and the market reaction to it, one attack reported by different "
+    "outlets. Decisions by different institutions, or separate incidents, are NOT the same event. "
+    'Output ONLY JSON: {"same_event_groups": [[1, 5]]} using the item numbers, or {"same_event_groups": []}.'
+)
+
+
+def _merge_same_events(provider, items: list, rows) -> list:
+    """같은 사건이 다른 표현으로 여러 칸을 차지하면 중요도가 앞선 1건만 남긴다(LLM 1콜, 실패 시 그대로).
+
+    헤드라인 단어 겹침으로는 못 잡는다 — 12/21 '미국, 이란산 석유 거래 인도 기업 제재'와
+    '미국, 중국·인도·UAE 등 이란산 석유 거래 업체 제재'(같은 국무부 발표)가 1·5번에 함께 노출."""
+    if len(items) < 2:
+        return items
+    by_id = {int(r["article_id"]): r for r in rows}
+    lines = []
+    for i, it in enumerate(items, 1):
+        src = by_id.get(int((it.get("source_article_ids") or [0])[0]))
+        summary = ((src["summary_en"] if src is not None else "") or "")[:200]
+        lines.append(f"{i}. {it.get('headline_en') or it.get('headline_ko') or ''} :: {summary}")
+    try:
+        data = provider.complete_json(_SYSTEM_SAME_EVENT, "\n".join(lines), max_tokens=400) or {}
+    except Exception as e:  # noqa: BLE001 — 검증 실패는 생성 결과를 막지 않는다
+        log.warning("글로벌 핵심 같은 사건 검증 실패(건너뜀): %r", e)
+        return items
+    drop: set[int] = set()
+    for group in data.get("same_event_groups") or []:
+        if not isinstance(group, list):
+            continue
+        nums = sorted({int(x) for x in group if isinstance(x, (int, str)) and str(x).isdigit()
+                       and 1 <= int(x) <= len(items)})
+        drop.update(nums[1:])
+    for n in sorted(drop):
+        log.info("글로벌 핵심 같은 사건(검증) — 제외: %s", (items[n - 1].get("headline_ko") or "")[:60])
+    return [it for i, it in enumerate(items, 1) if i not in drop]
 
 
 def _cap_pool(rows, limit: int, per_country: int) -> list:
@@ -658,6 +700,11 @@ def generate_daily_highlights(
     dc, dp = db.days_clause_data(1)
     # KB 미진출국 제외 — 전 거점 횡단 요약은 KB 진출 거점 기준으로만 구성.
     exc, exp = db.exclude_countries_clause(config.NON_PRESENCE_CODES)
+    # 매체국만 보던 제외 조건에 기사 주제국가도 추가 — 12/21 싱가포르 매체의 캐나다 앨버타주 해킹 기사가
+    # 홈 핵심 10번(CA)으로 노출됐다.
+    if config.NON_PRESENCE_CODES:
+        exc += f" AND COALESCE({db.effective_country_expr()}, '') NOT IN ({','.join('?' * len(config.NON_PRESENCE_CODES))})"
+        exp = [*exp, *config.NON_PRESENCE_CODES]
     cols = db.table_columns(conn)
     has_pub = "publisher_name" in cols
     publisher = db.publisher_expr() if has_pub else "m.media_name"
@@ -727,6 +774,7 @@ def generate_daily_highlights(
         data = provider.complete_json(_system_highlights(asked), user, max_tokens=8000)
     items = _validate_highlight_sources(data.get("highlights") or [], rows, asked)
     items = _drop_repeats(items, prev)
+    items = _merge_same_events(provider, items, rows)
     items = _select_highlights(items, count, config.HIGHLIGHTS_PER_COUNTRY,
                                config.HIGHLIGHTS_MIN_GLOBAL, config.HIGHLIGHTS_MAX_GLOBAL)
 

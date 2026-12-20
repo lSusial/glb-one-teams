@@ -193,5 +193,38 @@ class ThinSourceTests(unittest.TestCase):
         self.assertEqual((b["q"], b["expanded_summary"]), ("첫 문장이다. 둘째 문장이다.", "다출처 종합"))
 
 
+class SameEventAndPresenceTests(unittest.TestCase):
+    class _Provider:
+        def __init__(self, data): self.data, self.calls = data, 0
+        def complete_json(self, system, user, max_tokens=0):
+            self.calls += 1
+            return self.data
+
+    def test_same_event_groups_keep_first(self):
+        import briefing
+        items = [{"headline_en": "US sanctions two Indian firms over Iran oil", "source_article_ids": [1]},
+                 {"headline_en": "Japan exports rise", "source_article_ids": [2]},
+                 {"headline_en": "US sanctions firms in China, India, UAE over Iranian oil", "source_article_ids": [3]}]
+        rows = [{"article_id": i, "summary_en": "s"} for i in (1, 2, 3)]
+        out = briefing._merge_same_events(self._Provider({"same_event_groups": [[3, 1]]}), items, rows)
+        self.assertEqual([it["source_article_ids"] for it in out], [[1], [2]])
+
+    def test_invalid_response_keeps_items(self):
+        import briefing
+        items = [{"headline_en": "a", "source_article_ids": [1]}, {"headline_en": "b", "source_article_ids": [2]}]
+        rows = [{"article_id": 1, "summary_en": ""}, {"article_id": 2, "summary_en": ""}]
+        self.assertEqual(len(briefing._merge_same_events(self._Provider({}), items, rows)), 2)
+        self.assertEqual(len(briefing._merge_same_events(self._Provider({"same_event_groups": [["x", 9]]}), items, rows)), 2)
+
+    def test_non_presence_only_item_dropped(self):
+        import briefing
+        rows = [{"article_id": 7, "title": "Canada's Alberta province says cyberattack may affect 350,000 people",
+                 "title_ko": "", "summary_ko": "", "summary_en": "", "cc": "SG", "subject_cc": "CA"}]
+        out = briefing._validate_highlight_sources([
+            {"headline_ko": "캐나다 앨버타주 사이버공격", "headline_en": "Alberta cyberattack hits 350,000",
+             "country_codes": ["CA"], "source_article_ids": [7]}], rows, 10)
+        self.assertEqual(out, [])
+
+
 if __name__ == "__main__":
     unittest.main()
