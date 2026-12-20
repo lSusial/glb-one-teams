@@ -1511,33 +1511,40 @@ def _compute_country_signals(conn, days: int | None = 1) -> list[dict]:
     """국가별 시장 신호 보드(진출국 13개 전부) — docs/mockups/국가신호_board.html.
 
     country_section(top-5 이슈)과 같은 _mood_level() 계산을 재사용하되, 제한
-    없이 13개 전부 반환한다. 그날 기사가 없는 국가는 unknown으로 표시.
+    없이 13개 전부 반환한다. 색깔은 최근 7일 ACTIVE 기사로 판정하고, 5건 미만이면 unknown('기사 부족').
     """
-    dc, params = _date_clause(days)
     ph = ",".join("?" * len(_FLAGS))
-    rows = conn.execute(
-        f"""SELECT a.ai_score, a.title, a.title_ko, a.title_en, m.language, a.topics, a.event_type,
-                   a.summary_en, {db.effective_country_expr()} cc
-            FROM articles_raw a JOIN media_sources m ON m.source_id = a.source_id
-            WHERE a.ai_score >= ? AND a.duplicate_of IS NULL
-              AND {db.effective_country_expr()} IN ({ph}){dc}
-            ORDER BY a.ai_score DESC""",
-        (config.AI_SCORE_ACTIVE_THRESHOLD, *_FLAGS.keys(), *params),
-    ).fetchall()
 
-    by_cc: dict[str, list] = {cc: [] for cc in _FLAGS}
-    for r in rows:
-        if kb_network.route_country(r["cc"], _route_text(r)) == r["cc"]:
-            by_cc[r["cc"]].append(r)
+    def active_by_cc(window_days):
+        dc, params = _date_clause(window_days)
+        rows = conn.execute(
+            f"""SELECT a.ai_score, a.title, a.title_ko, a.title_en, m.language, a.topics, a.event_type,
+                       a.summary_en, {db.effective_country_expr()} cc
+                FROM articles_raw a JOIN media_sources m ON m.source_id = a.source_id
+                WHERE a.ai_score >= ? AND a.duplicate_of IS NULL
+                  AND {db.effective_country_expr()} IN ({ph}){dc}
+                ORDER BY a.ai_score DESC""",
+            (config.AI_SCORE_ACTIVE_THRESHOLD, *_FLAGS.keys(), *params),
+        ).fetchall()
+        by_cc: dict[str, list] = {cc: [] for cc in _FLAGS}
+        for r in rows:
+            if kb_network.route_country(r["cc"], _route_text(r)) == r["cc"]:
+                by_cc[r["cc"]].append(r)
+        return by_cc
+
+    by_cc = active_by_cc(days)   # 말풍선 문구 = 화면 기준일(전일+당일) 기사
+    # 색깔 판정은 최근 7일 기사(config.SIGNAL_WINDOW_DAYS) — 하루 1~3건으로는 제재 기사 1건에 '경계'가 뜬다
+    sig_by_cc = active_by_cc(max(days, config.SIGNAL_WINDOW_DAYS)) if days else by_cc
 
     indicators = _country_indicators(conn)
 
     out = []
     for cc, flag in _FLAGS.items():
         arts = by_cc[cc]
+        sig_arts = sig_by_cc[cc]
         cc_inds = indicators.get(cc, [])
-        mood_level, _trend = _mood_level(arts, cc_inds)
-        state = _signal_band(mood_level if arts else None)
+        mood_level, _trend = _mood_level(sig_arts, cc_inds)
+        state = _signal_band(mood_level) if len(sig_arts) >= config.SIGNAL_MIN_ARTICLES else "unknown"
 
         idx_list, fx = [], None
         for ind in cc_inds:

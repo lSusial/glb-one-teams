@@ -263,10 +263,12 @@
     const active = (co.count || 0) > 0, watchOnly = co.status === 'WATCH';
     // 국가 상태 배지 — 홈 지도(country_signals)와 같은 판정·같은 문구. "Watch"는 이 배지에만 쓴다.
     const SIG_LV = {go:'positive', warn:'watch', stop:'risk', unknown:'unknown'};
-    const SIG_TXT = EN ? {go:'STABLE', warn:'WATCH', stop:'RISK', unknown:'NO DATA'}
-                       : {go:'안정', warn:'주의', stop:'경계', unknown:'데이터 없음'};
+    const SIG_TXT = EN ? {go:'STABLE', warn:'WATCH', stop:'RISK', unknown:'LIMITED NEWS'}
+                       : {go:'안정', warn:'주의', stop:'경계', unknown:'기사 부족'};
     const sig = co.signal || 'unknown';
-    const sigBadge = `<span class="badge" data-level="${SIG_LV[sig]||'unknown'}" style="margin-left:6px">${SIG_TXT[sig]||SIG_TXT.unknown}</span>`;
+    const sigTip = EN ? 'Share of sanction/incident news over the last 7 days plus index and FX moves · fewer than 5 articles = LIMITED NEWS'
+                      : "최근 7일 제재·사고 기사 비중과 지수·환율 등락 기준 · 기사 5건 미만은 '기사 부족'";
+    const sigBadge = `<span class="badge" data-level="${SIG_LV[sig]||'unknown'}" style="margin-left:6px;cursor:help" title="${sigTip}">${SIG_TXT[sig]||SIG_TXT.unknown}</span>`;
     const st = (watchOnly
       ? `<span class="dstatus off">${EN?'Notable news 1':'관심 뉴스 1건'}</span>`
       : active ? `<span class="dstatus on">${EN?'News':'뉴스'} ${co.count}${EN?'':'건'}</span>`

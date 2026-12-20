@@ -71,5 +71,39 @@ class HistoryTitleExclusionTests(unittest.TestCase):
         self.assertEqual([r[0] for r in rows], ["Bank of Japan raises rates to 1.5%"])
 
 
+class CountrySignalWindowTests(unittest.TestCase):
+    """신호 색깔 = 최근 7일 ACTIVE 기사, 5건 미만이면 unknown. 말풍선 문구는 전일+당일 기사."""
+    def _conn(self, rows):
+        conn = sqlite3.connect(":memory:")
+        conn.row_factory = sqlite3.Row
+        conn.execute("CREATE TABLE media_sources(source_id INTEGER, language TEXT, primary_country_code TEXT)")
+        conn.execute("INSERT INTO media_sources VALUES (1, 'en', 'SG'), (2, 'en', 'LA')")
+        conn.execute("""CREATE TABLE articles_raw(article_id INTEGER, source_id INTEGER, ai_score INTEGER, title TEXT,
+                        title_ko TEXT, title_en TEXT, topics TEXT, event_type TEXT, summary_en TEXT,
+                        duplicate_of INTEGER, primary_country TEXT, published_at TEXT)""")
+        conn.executemany("INSERT INTO articles_raw VALUES (?,?,?,?,?,?,'',?,'',NULL,'',?)", rows)
+        return conn
+
+    def _signals(self, conn):
+        from unittest import mock
+        with mock.patch.object(export_json, "_country_indicators", return_value={}), \
+             mock.patch.object(export_json.kb_network, "route_country", side_effect=lambda cc, _t: cc):
+            return {s["cc"]: s for s in export_json._compute_country_signals(conn, days=1)}
+
+    def test_one_sanction_among_two_today_is_not_risk_when_week_is_calm(self):
+        rows = [(i, 1, 60, f"SG news {i}", f"싱가포르 기사 {i}", "", "", f"2026-12-{14 + i:02d}") for i in range(1, 5)]
+        rows += [(5, 1, 70, "US adds Singapore firms to Entity List", "美 수출통제, 싱가포르 기업 추가", "", "SANCTION", "2026-12-20"),
+                 (6, 1, 60, "DBS shares", "DBS 주가", "", "", "2026-12-19")]
+        s = self._signals(self._conn(rows))
+        self.assertEqual(s["SG"]["state"], "go")                  # 7일 6건 중 제재 1건
+        self.assertEqual(s["SG"]["keyword"], "美 수출통제, 싱가포르…")   # 말풍선은 오늘 최고점 기사
+
+    def test_fewer_than_five_week_articles_is_unknown(self):
+        rows = [(1, 2, 66, "US sanctions Laos ISP", "미, 라오스 ISP 제재", "", "SANCTION", "2026-12-20"),
+                (2, 2, 60, "Laos inflation", "라오스 물가", "", "", "2026-12-18")]
+        s = self._signals(self._conn(rows))
+        self.assertEqual(s["LA"]["state"], "unknown")
+
+
 if __name__ == "__main__":
     unittest.main()

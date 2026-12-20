@@ -220,6 +220,11 @@ BOND10Y_MAP: dict[str, dict] = {
 # 국가별 시장 신호 보드 3단계(go/warn/stop) 임계 — mood_level(0~100, 높을수록 안정) 기준.
 SIGNAL_GO_THRESHOLD   = 70   # 이상 = 안정
 SIGNAL_WARN_THRESHOLD = 55   # 이상(70 미만) = 주의, 그 미만 = 경계
+# 신호 색깔은 최근 7일 기사로 판정하고(뉴스 목록·말풍선 문구는 전일+당일 그대로), 그 기간 ACTIVE 기사가
+# 5건 미만이면 '기사 부족'(unknown). 2026-12-21: 전일+당일 1~3건으로 판정해 제재 기사 1건에 '경계'가
+# 뜨고 7일간 상태가 23번 바뀜 → 같은 기간 시뮬레이션에서 7일·5건 기준은 6번.
+SIGNAL_WINDOW_DAYS   = 6     # _date_clause 기준(최신 게시일 포함 7일)
+SIGNAL_MIN_ARTICLES  = 5
 
 # ── KB 진출국 / 미진출국 (docs/design_미진출국.md) ─────────────────
 # 진출국 13개(위 INDICATOR_MAP·kb_network.KB_NETWORK와 동일 거점 — 2026-08-28

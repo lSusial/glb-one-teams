@@ -11,6 +11,7 @@
 <link rel="stylesheet" href="shared-tokens.css"/>
 <style>
 .hd-count{font-size:clamp(10.5px,1.6cqi,12.5px);color:var(--muted);margin:-10px 0 8px}
+.sig-note{font-size:clamp(10.5px,1.6cqi,12px);color:var(--muted);margin:6px 2px 0;line-height:1.5}
 .issues-asof{font-size:11px;color:var(--muted);margin-left:auto}
 .quiz-card{padding:14px var(--pad)}
 .quiz-q{font-size:clamp(12.5px,1.95cqi,15px);font-weight:600;color:var(--ink);line-height:1.5;
@@ -63,6 +64,7 @@
       <svg class="map-dots" id="map-dots" viewBox="0 0 78 38" preserveAspectRatio="none" aria-hidden="true"></svg>
     </div>
     <div class="legend"><div class="legend-l" id="legend-l"></div></div>
+    <p class="sig-note" data-en="Signal: share of sanction/incident news over the last 7 days plus index and FX moves · fewer than 5 articles = LIMITED">신호: 최근 7일 제재·사고 기사 비중과 지수·환율 등락 기준 · 기사 5건 미만은 '기사 부족'</p>
   </section>
 
   <section class="card brief" aria-labelledby="t-mkt">
@@ -269,8 +271,8 @@
 
   const STATE_LV = { go:'positive', warn:'watch', stop:'risk', unknown:'unknown' };
   const STATE_BADGE = EN
-    ? {go:'STABLE', warn:'WATCH', stop:'RISK', unknown:'NO DATA'}
-    : {go:'안정', warn:'주의', stop:'경계', unknown:'데이터 없음'};
+    ? {go:'STABLE', warn:'WATCH', stop:'RISK', unknown:'LIMITED NEWS'}
+    : {go:'안정', warn:'주의', stop:'경계', unknown:'기사 부족'};
 
   function renderPulse(){
     const wrap = $('#map-wrap');
@@ -335,7 +337,7 @@
       {k:'risk',label:'RISK',color:'var(--risk)'},
       {k:'watch',label:'WATCH',color:'var(--watch)'},
       {k:'positive',label:'STABLE',color:'var(--positive)'},
-      {k:'unknown',label:'NO DATA',color:'var(--faint)'},
+      {k:'unknown',label:'LIMITED',color:'var(--faint)'},
     ].map((g) => `<span class="lg"><i style="background:${g.color}"></i>${g.label}<b>${tally[g.k]||0}</b></span>`).join('');
 
     requestAnimationFrame(() => layoutCards(wrap));
