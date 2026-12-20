@@ -89,14 +89,17 @@ SPARSE_RESCUE_MIN_FILTER_SCORE = 5
 FULLTEXT_LIMIT   = 500       # 한 번 실행에 본문 추출할 최대 기사 수 — 11/24 400→500(keep 하루 ~700건, 노출 기사 본문률 60%→40% 하락)
 FULLTEXT_DEAD_HOST_DAYS = 14      # 이 기간에
 FULLTEXT_DEAD_HOST_MIN_TRIES = 8  # 이만큼 시도해 성공 0건인 호스트는 건너뜀(로이터·블룸버그·FT 페이월, 봇 차단 매체)
-PRIORITY_FULLTEXT_LIMIT = 60 # 1차 채점 후 상위 후보 본문 추가 확보 한도
+# 1차 채점 후 상위 후보 본문 추가 확보 한도. 2026-12-21 60→300: 12/08~20 ACTIVE 대표 1,609건 중 본문 없는
+# 797건의 절반(408건)이 한 번도 시도되지 않았다(1차 추출 500건 한도 밖 + 이 단계 60건). 사이트별 성공률로
+# 추정한 효과는 본문 확보율 50.5% → 약 67%. 성공분만 재채점하므로 비용은 하루 수백 원 수준.
+PRIORITY_FULLTEXT_LIMIT = 300
 PRIORITY_FULLTEXT_MIN_SCORE = 50  # 관심 뉴스 하한 이상만 추가 확보·재채점
 FULLTEXT_WORKERS = 12        # 병렬 fetch 수
 FULLTEXT_DOMAIN_WORKERS = 2 # 같은 호스트의 동시 fetch 상한
 FULLTEXT_RETRY_DAYS = 3      # 401/403 등 접근 제한 URL 재시도 간격
 FULLTEXT_TRANSIENT_RETRY_HOURS = 6  # 429·5xx·네트워크 오류
 FULLTEXT_EMPTY_RETRY_HOURS = 12     # 빈 본문·파싱/주소 해소 실패(짧은 처리창 내 재시도)
-DISPLAY_FULLTEXT_LIMIT = 60  # 링크 해소 후 실제 노출 기사·검증된 관련 출처 보강 상한
+DISPLAY_FULLTEXT_LIMIT = 150  # 링크 해소 후 실제 노출 기사·검증된 관련 출처 보강 상한(2026-12-21 60→150)
 DISPLAY_LINK_RESOLVE_LIMIT = 150  # rank 후 노출 기사 GN 링크 추가 해소 한도(순차 요청·Google 429 방지)
 FULLTEXT_MAXLEN  = 12000     # 저장 본문 최대 길이(자)
 RANK_BODY_MAXLEN = 2400      # rank 프롬프트에 넣는 본문 최대 길이(자) — 2026-08-31 토큰 다이어트로 4000→2000→1200까지

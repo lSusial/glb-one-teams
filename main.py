@@ -222,6 +222,15 @@ def cmd_quality(args):
     paths = quality_report.write_report(report)
     print(quality_report.to_markdown(report))
     print(f"[quality] JSON={paths['json']}  Markdown={paths['markdown']}")
+    try:   # 화면 품질 지표를 날짜별로 쌓는다(배포 때마다 자동, 실패해도 배포는 계속)
+        import quality_kpi
+        snap = report.get("export_snapshot_date") or report.get("snapshot_date")
+        dates = sorted(d.name for d in (config.EXPORT_DIR / "archive").iterdir() if d.is_dir() and d.name[:2] == "20")
+        if dates:
+            hist = quality_kpi.record(conn, [snap if snap in dates else dates[-1]])
+            print(quality_kpi.table(hist, last=7))
+    except Exception as e:  # noqa: BLE001
+        print(f"[kpi] 기록 실패(무시): {e!r}")
     if args.strict and any(a["severity"] == "critical" for a in report["alerts"]):
         raise SystemExit(1)
 
@@ -288,8 +297,35 @@ def cmd_resolve_links(args):
 def cmd_fulltext(args):
     import fulltext
     conn = db.open_conn()
+    since = getattr(args, "since", None)
+    if since:
+        # 지난 기간 재추출(재채점 없음) — 본문 확보율 개선 효과를 과거 데이터로 측정할 때(2026-12-21)
+        until = getattr(args, "until", None) or "9999-12-31"
+        ids = [r[0] for r in conn.execute(
+            """SELECT article_id FROM articles_raw
+               WHERE duplicate_of IS NULL AND ai_score >= ? AND TRIM(COALESCE(full_text, '')) = ''
+                 AND substr(published_at, 1, 10) BETWEEN ? AND ?""",
+            (getattr(args, "min_score", None) or config.AI_SCORE_ACTIVE_THRESHOLD, since, until))]
+        s = _ai_guard(lambda: fulltext.run_fulltext(conn, article_ids=ids, limit=max(len(ids), 1),
+                                                    balance_countries=True), "fulltext")
+        print(f"[fulltext] 기간 {since}~{until} 본문 없는 대표 {len(ids)}건 → 대상={s['total']}  "
+              f"본문={s['extracted']}  URL해소={s['resolved']}  실패={s['failed']}  "
+              f"건너뜀(성공0 호스트)={s['skipped_dead_host']}  사유={s['failure_reasons']}")
+        return
     s = _ai_guard(lambda: fulltext.run_fulltext(conn, days=getattr(args, "days", None)), "fulltext")
     print(f"[fulltext] 대상={s['total']}  본문={s['extracted']}  URL해소={s['resolved']}  실패={s['failed']}")
+
+
+def cmd_kpi(args):
+    import quality_kpi
+    conn = db.open_conn()
+    archive = config.EXPORT_DIR / "archive"
+    dates = sorted(d.name for d in archive.iterdir() if d.is_dir() and d.name[:2] == "20")
+    since = getattr(args, "since", None)
+    snaps = [d for d in dates if d >= since] if since else dates[-1:]
+    hist = quality_kpi.record(conn, snaps)
+    print(quality_kpi.table(hist, last=getattr(args, "last", None) or 14))
+    print(f"[kpi] 기록 {len(snaps)}일 → {quality_kpi.HISTORY}")
 
 
 def cmd_rank(args):
@@ -656,6 +692,12 @@ def main():
     pre.add_argument("--sync", action="store_true", help=_SYNC_HELP)
     ftx = sub.add_parser("fulltext", help="keep 기사 원문 본문 추출 (rank 품질↑, 무료)")
     ftx.add_argument("--days", type=int, help="최근 N일 게시 기사만 처리")
+    ftx.add_argument("--since", help="이 날짜(YYYY-MM-DD) 이후 게시된 ACTIVE 대표 중 본문 없는 기사 재추출(재채점 없음)")
+    ftx.add_argument("--until", help="--since와 함께: 이 날짜까지")
+    ftx.add_argument("--min-score", type=int, dest="min_score", help="--since와 함께: 최소 점수(기본 ACTIVE 임계)")
+    kpi = sub.add_parser("kpi", help="화면 품질 지표 기록·표(아카이브 기반, 무료)")
+    kpi.add_argument("--from", dest="since", help="이 날짜 이후 아카이브 전부 소급 기록(기본: 최신 1일)")
+    kpi.add_argument("--last", type=int, help="표에 보여 줄 최근 일수(기본 14)")
     rsl = sub.add_parser("resolve-links", help="채점된 기사 중 Google News 링크를 원문 URL로 해소(점수순·순차, 맥북)")
     rsl.add_argument("--days", type=int, help="최근 N일 게시 기사만 처리")
     rnk = sub.add_parser("rank",      help="AI 분석[영어] (score/summary_en/topics/kb_implication_en)")
@@ -719,7 +761,7 @@ def main():
         "init": cmd_init, "fetch": cmd_fetch, "filter": cmd_filter,
         "dedup": cmd_dedup, "korean-fi": cmd_korean_fi, "personnel": cmd_personnel,
         "backfill-country": cmd_backfill_country, "geo-guard": cmd_geo_guard,
-        "run": cmd_run, "report": cmd_report, "quality": cmd_quality, "list": cmd_list,
+        "run": cmd_run, "report": cmd_report, "quality": cmd_quality, "list": cmd_list, "kpi": cmd_kpi,
         "indicators": cmd_indicators, "indicators-history": cmd_indicators_history,
         "prefilter": cmd_prefilter, "fulltext": cmd_fulltext, "resolve-links": cmd_resolve_links, "rank": cmd_rank,
         "expand": cmd_expand, "ai-dedup": cmd_ai_dedup, "dedup-repair": cmd_dedup_repair,

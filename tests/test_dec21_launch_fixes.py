@@ -226,5 +226,38 @@ class SameEventAndPresenceTests(unittest.TestCase):
         self.assertEqual(out, [])
 
 
+class QualityKpiTests(unittest.TestCase):
+    def test_compute_from_archive(self):
+        import json, tempfile, pathlib
+        import quality_kpi
+        conn = sqlite3.connect(":memory:")
+        conn.row_factory = sqlite3.Row
+        conn.executescript("""
+            CREATE TABLE media_sources(source_id INTEGER, media_name TEXT, primary_country_code TEXT);
+            INSERT INTO media_sources VALUES (1, 'SCMP', 'HK'), (2, '거점국 주제확장', 'GLOBAL');
+            CREATE TABLE articles_raw(article_id INTEGER, source_id INTEGER, link TEXT, title TEXT, summary TEXT,
+                full_text TEXT, duplicate_of INTEGER, ai_score INTEGER, published_at TEXT, publisher_name TEXT);
+            INSERT INTO articles_raw VALUES
+              (1, 1, 'https://scmp.com/1', 'HK stocks', '', 'body ' || printf('%.400c', 'x'), NULL, 70, '2026-12-20', 'SCMP'),
+              (2, 2, 'https://finance.biggo.com/2', 'HK IPO', 'HK IPO', NULL, NULL, 68, '2026-12-20', 'BigGo Finance');
+        """)
+        with tempfile.TemporaryDirectory() as tmp:
+            arch = pathlib.Path(tmp)
+            for day, hl in (("2026-12-20", "BOJ raises key rate to 1.5%"), ("2026-12-21", "BOJ raises key rate to 1.5% again")):
+                (arch / day).mkdir()
+                (arch / day / "countries.json").write_text(json.dumps({"content_date": "2026-12-20", "countries": [
+                    {"cc": "HK", "signal": "go", "brief": {"status": "current"}, "articles": [
+                        {"u": "https://scmp.com/1", "q": "홍콩 증시가 올랐다.", "expanded_summary": ""},
+                        {"u": "https://finance.biggo.com/2", "q": "원문은 제목만 확인되어 세부 내용은 확인되지 않는다.",
+                         "expanded_summary": ""}]}]}), encoding="utf-8")
+                (arch / day / "pulse.json").write_text(json.dumps({"content_date": "2026-12-20", "daily_highlights": [
+                    {"headline_en": hl, "headline_ko": "일본은행 인상", "country_codes": ["JP"],
+                     "source_article_ids": [1], "source_articles": []}]}), encoding="utf-8")
+            k = quality_kpi.compute(conn, "2026-12-21", archive=arch)
+        self.assertEqual((k["cards"], k["card_body_pct"], k["active_body_pct"]), (2, 50.0, 50.0))
+        self.assertEqual((k["top_repeat_pct"], k["blocked_shown"], k["meta_cards"]), (100.0, 1, 1))
+        self.assertEqual((k["uncurated_pct"], k["top_flag_mismatch"], k["signal_changes"]), (50.0, 0, 0))
+
+
 if __name__ == "__main__":
     unittest.main()
