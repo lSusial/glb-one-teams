@@ -122,3 +122,91 @@ def informationless_index_recap(title: str, summary: str) -> bool:
     return bool(re.search(r'how major .*stock indexes fared', title or '', re.I)
                 and re.search(r'not available|unavailable|no further (?:figures|numbers)|not .*provided', summary or '', re.I)
                 and not re.search(r'\d[\d,.]*\s*(?:%|points?|포인트)', summary or '', re.I))
+
+# ── 요약 속 '원문은 제목만…' 류 메타 문장 제거 (2026-12-21) ──
+# 본문 없이 제목·짧은 스니펫만으로 만든 요약에 모델이 "확보된 원문은 제목에 한정되어 … 확인되지 않는다"
+# 같은 자기 설명을 붙여 모달에 그대로 노출됐다(12/15~21 카드 360장 중 120장). 프롬프트로는 안 막혀
+# 저장된 문장을 노출 직전에 결정적으로 지운다. 원문·제목 같은 '자료' 명사와 '확인 불가' 류 서술이
+# 한 문장에 함께 있을 때만 지운다 — "사망자 수는 확인되지 않았다" 같은 기사 사실은 남는다.
+_META_SRC_KO = (r'원문|전문(?:이|은|을|만)|제목(?:과|만|에|이|뿐|수준|으로)|헤드라인|요약문|발췌|리드(?:만|문)|'
+                r'기사 본문|보도 내용|(?:이|해당|확보된|제공된|공급된|입수 가능한|확인 가능한|원문) ?(?:자료|텍스트|내용|정보)|'
+                r'유료 (?:장벽|구독)|페이월|이번 요약|기사 요약|보도(?:만으로는|에서는)|출처만으로는')
+_META_LIM_KO = (r'확인되지 않|확인할 수 없|확인하지 못|확인이 어렵|확인 불가|한정되|한정돼|그쳐|그친다|그치며|'
+                r'담겨 있지 않|담고 있지 않|제공되지 않|명시되어 있지 않|명시돼 있지 않|명시되지 않|'
+                r'포함되어 있지 않|포함돼 있지 않|포함되지 않|나와 있지 않|알 수 없|끊겨|잘려|열람되지 않|열람할 수 없|'
+                r'이 전부|만 확인되|에 근거하|을 바탕으로 작성|를 바탕으로 작성|밝히지 않')
+_META_SRC_EN = (r'\b(?:source (?:text|material|article|content|snippet)s?|the (?:article|report|piece|source)\b|'
+                r'headlines?|snippets?|standfirst|excerpts?|full (?:text|article|story)|paywall|(?:the )?(?:available )?reporting(?: available)?|'
+                r'(?:available|provided|supplied) (?:text|material|information|summary|excerpt|content)|this summary)')
+_META_LIM_EN = (r'\b(?:not available|unavailable|does not (?:say|specify|include|provide|give|detail|state|mention)|'
+                r"doesn't (?:say|specify|include|provide|give)|is limited to|are limited to|limited to (?:a|the)|"
+                r'not specified|not (?:stated|disclosed|detailed) in|unclear from|no further|only (?:a|the) (?:headline|snippet)|'
+                r'cut off|truncated|behind a paywall|is based (?:only )?on|could not be (?:confirmed|verified)|'
+                r'cannot be (?:confirmed|verified|determined)|not (?:included|provided))')
+_META_KO_RE = re.compile(rf'(?:{_META_SRC_KO}).*?(?:{_META_LIM_KO})|(?:{_META_LIM_KO}).*?(?:{_META_SRC_KO})'
+                         rf'|^(?:따라서|이에 따라|이 때문에)\b.*?(?:{_META_LIM_KO})')
+_META_EN_RE = re.compile(rf'(?:{_META_SRC_EN}).*?(?:{_META_LIM_EN})|(?:{_META_LIM_EN}).*?(?:{_META_SRC_EN})', re.I)
+_SENT_SPLIT = re.compile(r'(?<=[.!?。])\s+')
+_ABBR_END = re.compile(r'(?:\b(?:[A-Z]\.){1,3}|\b(?:Mr|Ms|Mrs|Dr|Inc|Co|Ltd|Corp|No|St|vs|Jan|Feb|Mar|Apr|Jun|Jul|Aug|'
+                       r'Sep|Sept|Oct|Nov|Dec|e\.g|i\.e|approx|est)\.)$')
+
+
+def _sentences(par: str) -> list[str]:
+    out: list[str] = []
+    for piece in _SENT_SPLIT.split(par):
+        if out and _ABBR_END.search(out[-1]):
+            out[-1] = f'{out[-1]} {piece}'
+        else:
+            out.append(piece)
+    return out
+
+
+def is_meta_sentence(sentence: str) -> bool:
+    return bool(_META_KO_RE.search(sentence) or _META_EN_RE.search(sentence))
+
+
+def strip_meta_sentences(text: str) -> str:
+    """요약에서 출처 자료의 한계를 설명하는 메타 문장만 지운다(문단 구분 유지)."""
+    if not text:
+        return text or ''
+    parts = re.split(r'(\n+)', text)
+    kept: list[str] = []
+    for part in parts:
+        if not part or part.startswith('\n'):
+            kept.append(part)
+            continue
+        sents = [s for s in _sentences(part.strip()) if s and not is_meta_sentence(s)]
+        kept.append(' '.join(sents))
+    out = ''.join(kept)
+    out = re.sub(r'\n{3,}', '\n\n', re.sub(r'(?:^\n+|\n+$)', '', out))
+    return re.sub(r'\n+(?=\n\n)', '', out).strip()
+
+
+def clean_meta_in_payload(node) -> None:
+    """export payload의 기사 카드(q/q_en/expanded_summary/_en)에서 메타 문장을 제자리 제거.
+    - 카드 요약(q)은 전부 지워지면 원문 유지(빈 카드 방지).
+    - 긴 요약은 한쪽이라도 비면 양쪽을 비운다 — 모달은 긴 요약이 없으면 q로 폴백하는데, 한쪽만
+      비면 한국어 화면에 영문 긴 요약이 뜬다(shared-modal.js 폴백 순서)."""
+    if isinstance(node, list):
+        for x in node:
+            clean_meta_in_payload(x)
+        return
+    if not isinstance(node, dict):
+        return
+    for k in ('q', 'q_en'):
+        if isinstance(node.get(k), str) and node[k]:
+            c = strip_meta_sentences(node[k])
+            if c:
+                node[k] = c
+    if 'expanded_summary' in node or 'expanded_summary_en' in node:
+        ko, en = node.get('expanded_summary') or '', node.get('expanded_summary_en') or ''
+        cko, cen = strip_meta_sentences(ko), strip_meta_sentences(en)
+        if (ko and not cko) or (en and not cen):
+            cko = cen = ''
+        if 'expanded_summary' in node:
+            node['expanded_summary'] = cko
+        if 'expanded_summary_en' in node:
+            node['expanded_summary_en'] = cen
+    for v in node.values():
+        if isinstance(v, (dict, list)):
+            clean_meta_in_payload(v)

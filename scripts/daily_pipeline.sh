@@ -60,7 +60,11 @@ $(tail -60 "$LOG")"
 }
 
 # 1) DB 백업(최근 5개만 보관 — 나머지는 자동 삭제)
-if ! cp data/news.db "$BACKUP_DIR/news.db.daily-$STAMP" 2>>"$LOG"; then
+# cp로 news.db만 복사하면 WAL(news.db-wal)에만 있는 최근 변경이 빠진다 — 2026-12-21 확인 결과
+# 12/17~21 백업 5개가 전부 12/16 상태였다(체크포인트가 막힌 동안 WAL만 700MB로 커짐).
+# SQLite 백업 API는 WAL에 있는 커밋까지 포함한 일관된 사본을 만든다.
+# 원본은 mode=ro로 연다 — 파일이 없을 때 빈 DB를 새로 만들어 '백업 성공'으로 넘어가지 않도록.
+if [ ! -f data/news.db ] || ! .venv/bin/python -c "import sqlite3,sys; s=sqlite3.connect('file:data/news.db?mode=ro', uri=True); d=sqlite3.connect(sys.argv[1]); s.backup(d); d.close(); s.close()" "$BACKUP_DIR/news.db.daily-$STAMP" >>"$LOG" 2>&1; then
     echo "✗ DB 백업 실패 — 파이프라인을 중단합니다." | tee -a "$LOG"
     exit 1
 fi
@@ -92,6 +96,10 @@ fi
 run_step "배포(deploy_web.sh)" /bin/bash ./deploy_web.sh
 
 echo "✓ $(date '+%Y-%m-%d %H:%M:%S') 전체 완료" | tee -a "$LOG"
+
+# WAL 정리 — 다른 프로세스(IDE DB 콘솔·열어 둔 Python 등)가 DB를 붙잡고 있으면 busy=1로 실패하고
+# WAL이 계속 커진다. 실패해도 파이프라인 결과에는 영향 없으니 기록만 남긴다.
+.venv/bin/python -c "import sqlite3; r=sqlite3.connect('data/news.db').execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchone(); print('WAL 체크포인트(busy,log,checkpointed)=', r); r[0] and print('⚠ WAL 체크포인트 실패 — 맥북에서 lsof data/news.db 로 DB를 열어 둔 프로세스를 확인하세요')" >>"$LOG" 2>&1 || true
 
 # 오래된 파이프라인 로그 정리(최근 14일만 보관)
 find "$LOG_DIR" -name 'pipeline-*.log' -mtime +14 -delete 2>/dev/null || true

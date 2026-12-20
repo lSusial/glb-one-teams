@@ -47,6 +47,7 @@
         .sh-modal .sh-lk .sh-lks{font-size:10.5px;color:#7a746c}
         .sh-modal .sh-lk .sh-lkt{font-size:12.5px;font-weight:600;margin-top:1px;color:#2b2926}
         .sh-empty{color:#7a746c;font-size:12px}
+        .sh-modal .sh-ai{font-size:11px;color:#8a857e;margin-top:8px;line-height:1.5}
         @media(max-width:520px){ .sh-modal{padding:16px} }
       `;
       document.head.appendChild(style);
@@ -93,6 +94,8 @@
       </div>
       <div class="sh-lb">${EN ? 'Summary' : '요약'}</div>
       <div class="sh-sum">${summary ? (window.glossarize ? window.glossarize(esc(summary)) : esc(summary)) : `<span class="sh-empty">${EN ? '(No summary available.)' : '(요약 정보가 없습니다.)'}</span>`}</div>
+      <div class="sh-ai">${EN ? 'AI-generated summary/translation of the source article for reference only — not an official KB view. Check the original for exact figures.'
+                              : 'AI가 원문을 요약·번역한 참고 자료이며 KB의 공식 의견이 아닙니다. 정확한 수치는 원문을 확인하세요.'}</div>
       <div class="sh-lb">${EN ? 'Related Articles' : '관련 기사 링크'}</div>
       ${links || `<div class="sh-empty">${EN ? 'No related articles.' : '관련 기사가 없습니다.'}</div>`}
     `;

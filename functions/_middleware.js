@@ -60,7 +60,7 @@ const loginPage = (err = '', hint = '') => new Response(`<!doctype html>
 </form>
 </body></html>`, {
   status: err ? 401 : 200,
-  headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' },
+  headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-robots-tag': 'noindex, nofollow' },
 });
 
 export async function onRequest({ request, next, env }) {
@@ -83,7 +83,13 @@ export async function onRequest({ request, next, env }) {
     }});
   }
 
-  if (await hasValidCookie(request.headers.get('Cookie'), secret)) return next();
+  if (await hasValidCookie(request.headers.get('Cookie'), secret)) {
+    // 검색엔진 색인 금지 — 화면 HTML에는 noindex 메타가 없고 로그인 화면도 공개라 헤더로 일괄 지정(2026-12-21)
+    const res = await next();
+    const out = new Response(res.body, res);
+    out.headers.set('x-robots-tag', 'noindex, nofollow');
+    return out;
+  }
   return Response.redirect(`${url.origin}/login?return=` +
     encodeURIComponent(url.pathname + url.search), 302);
 }

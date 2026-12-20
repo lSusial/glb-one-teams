@@ -200,7 +200,7 @@ POLICY_RATES: dict[str, dict] = {
     "US": {"value": 4.25, "label": "Fed 기준금리(상단)",   "as_of": "2026-12-09"},
     "HK": {"value": 4.50, "label": "HKMA 기준금리",        "as_of": "2026-12-10"},
     "CN": {"value": 1.40, "label": "PBOC 7일 역레포",      "as_of": "2026-11-20"},
-    "JP": {"value": 1.25, "label": "BOJ 정책금리",         "as_of": "2026-10-30"},
+    "JP": {"value": 1.50, "label": "BOJ 정책금리",         "as_of": "2026-12-18"},
     "IN": {"value": 6.00, "label": "RBI 레포금리",         "as_of": "2026-12-04"},
     "VN": {"value": 4.50, "label": "SBV 재할인금리",       "as_of": "2026-06-30"},
     "ID": {"value": 6.25, "label": "BI-Rate(7일 역레포)",  "as_of": "2026-12-16"},

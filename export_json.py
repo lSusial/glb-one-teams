@@ -581,7 +581,12 @@ def _drop_superseded(conn, rows):
 # 홈 핵심뉴스·미진출국 카드에 적용 — 2026-09-29 IN 인옥스 IPO 원문 링크가 ET 'pvr-inox-compensation-order'
 # 토픽 페이지였고, 10/1엔 국가탭에서 빠진 뒤에도 모니터링 탭에 남았음.
 _ARCHIVE_LINK_EXCL = (" AND a.link NOT LIKE '%/tag/%' AND a.link NOT LIKE '%/tags/%'"
-                      " AND a.link NOT LIKE '%/topic/%' AND a.link NOT LIKE '%/topics/%'")
+                      " AND a.link NOT LIKE '%/topic/%' AND a.link NOT LIKE '%/topics/%'"
+                      # '오늘의 역사'류 회고 기사도 실제 뉴스가 아니다 — 2026-12-21 인사동향에 "Today in Canada's
+                      # Political History: November 26, 2012, Mark Carney named Governor of the Bank of England"가
+                      # '카니, 영국 중앙은행 총재 임명'으로 노출됨(LIKE는 ASCII 대소문자 무시).
+                      " AND a.title NOT LIKE '%today in % history%' AND a.title NOT LIKE '%this day in history%'"
+                      " AND a.title NOT LIKE '%on this day%' AND a.title NOT LIKE '%years ago today%'")
 _RL_MAX = 4   # 모달 '관련 기사 링크' 최대 개수(본 기사 포함 — 원문 1 + 같은 사건 3). 2026-09-29 5→4
 _RELATED_MIN_OVERLAP = 0.12
 _RELATED_SAME_TEXT = 0.45   # 제목 앵커가 없어도 같은 사건으로 볼 본문 겹침(사실상 같은 기사 재탕)
@@ -796,9 +801,7 @@ def _compute_korean_fi(conn, days: int | None = 30, limit: int = 30) -> list[dic
                    {db.publisher_expr()} AS media_name, a.primary_country
             FROM articles_raw a JOIN media_sources m ON m.source_id = a.source_id
             WHERE a.korean_fi IS NOT NULL AND a.korean_fi != '' AND a.duplicate_of IS NULL
-              AND (COALESCE(a.summary_ko, '') != '' OR COALESCE(a.summary_en, '') != '')
-              AND a.link NOT LIKE '%/tag/%' AND a.link NOT LIKE '%/tags/%'
-              AND a.link NOT LIKE '%/topic/%' AND a.link NOT LIKE '%/topics/%'
+              AND (COALESCE(a.summary_ko, '') != '' OR COALESCE(a.summary_en, '') != ''){_ARCHIVE_LINK_EXCL}
               AND m.primary_country_code IN ({ph}){dc}
             ORDER BY a.ai_score DESC LIMIT ?""",
         (*all_cc, *params, fetch_limit),
@@ -858,9 +861,7 @@ def _compute_personnel(conn, days: int | None = 30, limit: int = 30) -> list[dic
                    a.link, a.published_at, a.ai_score, m.primary_country_code cc,
                    {db.publisher_expr()} AS media_name, a.primary_country
             FROM articles_raw a JOIN media_sources m ON m.source_id = a.source_id
-            WHERE a.personnel_move = 1 AND a.ai_score IS NOT NULL AND a.duplicate_of IS NULL
-              AND a.link NOT LIKE '%/tag/%' AND a.link NOT LIKE '%/tags/%'
-              AND a.link NOT LIKE '%/topic/%' AND a.link NOT LIKE '%/topics/%'
+            WHERE a.personnel_move = 1 AND a.ai_score IS NOT NULL AND a.duplicate_of IS NULL{_ARCHIVE_LINK_EXCL}
               AND m.primary_country_code IN ({ph}){dc}
             ORDER BY a.ai_score DESC LIMIT ?""",
         (*all_cc, *params, fetch_limit),
@@ -1160,6 +1161,7 @@ def export_countries(conn, active_only: bool = True, days: int = 1, write: bool 
     }
     if not write:
         return payload
+    text_quality.clean_meta_in_payload(payload)   # 요약 속 "원문은 제목만…" 메타 문장 제거(2026-12-21)
     _write_json("countries", payload)
     path = config.EXPORT_DIR / "countries.json"
 
@@ -1613,6 +1615,7 @@ def export_pulse(conn, days: int | None = None) -> dict:
         "country_signals": _compute_country_signals(conn, days=days),
         "market_ticker": _market_ticker(conn),
     }
+    text_quality.clean_meta_in_payload(payload)   # 요약 속 "원문은 제목만…" 메타 문장 제거(2026-12-21)
     _write_json("pulse", payload)
 
     _inject_html(_PULSE_TEMPLATE, "pulse-data", "brief", payload)
@@ -1845,6 +1848,7 @@ def export_topics(conn, days: int | None = None) -> dict:
         "days": days,
         "categories": cats,
     }
+    text_quality.clean_meta_in_payload(payload)   # 요약 속 "원문은 제목만…" 메타 문장 제거(2026-12-21)
     _write_json("topics", payload)
     _inject_html(_TOPICS_TEMPLATE, "topics-data", "topics", payload)
     log.info("topics.json 작성 — 카테고리=%d", len(cats))

@@ -93,6 +93,15 @@ def _upsert(cur, snap_date, cc, kind, symbol, label, value, prev_value, note, fe
     )
 
 
+def _close_pair(closes: list) -> tuple[float, float | None]:
+    """yfinance 일봉 종가 목록 → (최신 종가, 직전 거래일 종가). 1개뿐이면 직전값 None."""
+    if not closes:
+        raise ValueError("empty history")
+    value = float(closes[-1])
+    prev_value = float(closes[-2]) if len(closes) > 1 else None
+    return value, prev_value
+
+
 def _write_policy_rates(conn, snap_date: str, fetched_at: str) -> int:
     """config.POLICY_RATES 표를 그대로 스냅샷에 기록 — API 호출 없음, 새 수집원 없음.
     표의 값이 바뀌면(수동 갱신) 다음날 export에 등락으로 자동 반영된다."""
@@ -131,10 +140,15 @@ _RATE_AFTER = re.compile(r"(?<!\bup )\b(?:to|at|jadi|menjadi|ke|level)\s+(\d+(?:
                          r"(?:\s*(?:-|–|to)\s*(\d+(?:[.,]\d+)?))?\s*(?:%|percent|per cent|persen)", re.I)
 
 
+# 중앙은행 결정이 시중은행 예금·대출 금리를 끌어올렸다는 기사 — 수치가 정책금리가 아니다
+# (2026-12-21 'BOJ rate hike lifts Japanese megabank deposit rates to 0.6%'가 JP 표 낡음으로 오탐).
+_RETAIL_RATE = re.compile(r"\b(?:deposit|lending|loan|mortgage|savings|prime)\s+rates?\b|bunga (?:deposito|kredit)", re.I)
+
+
 def _title_rate(cc: str, title: str) -> float | None:
     """cc 중앙은행의 결정 기사 제목에서 새 금리(범위면 상단). 전망·예상 기사, 다른 중앙은행이 주어인
     기사('HKMA Lifts ... With Fed'), 은행명보다 앞에 나온 수치('Inflation Holds at 3.6% as BoE ...')는 None."""
-    if _FORECAST.search(title):
+    if _FORECAST.search(title) or _RETAIL_RATE.search(title):
         return None
     hits = {c: m.start() for c, pat in _CB_NAMES.items() if (m := re.search(pat, title))}
     if cc not in hits or min(hits, key=hits.get) != cc:
@@ -210,15 +224,14 @@ def fetch_indicators(conn, snapshot_date: str | None = None) -> dict:
                     hist = yf.Ticker(symbol).history(period="5d")
                     if hist.empty:
                         raise ValueError("empty history")
-                    value = float(hist["Close"].iloc[-1])
+                    value, prev_value = _close_pair(hist["Close"].dropna().tolist())
                 except Exception as e:  # noqa: BLE001 — 야후 실패는 조용히 스킵, 파이프라인 계속
                     log.warning("지수 조회 실패(스킵): %s %s — %r", cc, symbol, e)
                     stats["index_skipped"] += 1
                     continue
-                # prev_value는 yfinance 자체 히스토리가 아니라 DB에 저장된 전일 스냅샷 값을
-                # 쓴다(fx와 동일 패턴) — 하루 안에 여러 번 재수집해도 등락 배지와 스파크라인이
-                # 같은 기준점을 봐서 서로 어긋나지 않도록.
-                prev_value = _prev_value(conn, cc, "index", symbol, snap_date)
+                # prev_value는 yfinance가 주는 직전 거래일 종가(국채와 같은 방식). 예전엔 DB의
+                # 직전 실행 스냅샷과 비교해, 주말·휴장 다음 실행에서 같은 종가끼리 비교되어
+                # 월요일 아침 지수가 전부 0.00%로 보였다(2026-12-21 11개 전부).
                 _upsert(cur, snap_date, cc, "index", symbol, label, value, prev_value, None, fetched_at)
                 stats["index"] += 1
 

@@ -1269,11 +1269,11 @@ class QualityTests(unittest.TestCase):
     def test_archive_link_exclusion_filters_topic_and_tag_pages(self):
         db = sqlite3.connect(':memory:')
         self.addCleanup(db.close)
-        db.execute('CREATE TABLE articles_raw(article_id INTEGER, link TEXT)')
-        db.executemany('INSERT INTO articles_raw VALUES(?,?)', [
-            (1, 'https://economictimes.indiatimes.com/topic/pvr-inox-compensation-order'),
-            (2, 'https://vietnamnews.vn/tags/industrial-bank'),
-            (3, 'https://economictimes.indiatimes.com/markets/ipos/inox-clean-energy-ipo/articleshow/1.cms')])
+        db.execute('CREATE TABLE articles_raw(article_id INTEGER, link TEXT, title TEXT)')   # 2026-12-21 회고 기사 제목 제외 추가
+        db.executemany('INSERT INTO articles_raw VALUES(?,?,?)', [
+            (1, 'https://economictimes.indiatimes.com/topic/pvr-inox-compensation-order', 'PVR Inox'),
+            (2, 'https://vietnamnews.vn/tags/industrial-bank', 'Industrial bank'),
+            (3, 'https://economictimes.indiatimes.com/markets/ipos/inox-clean-energy-ipo/articleshow/1.cms', 'Inox IPO')])
         kept = [r[0] for r in db.execute(f'SELECT article_id FROM articles_raw a WHERE 1=1{export_json._ARCHIVE_LINK_EXCL}')]
         self.assertEqual(kept, [3])
 
