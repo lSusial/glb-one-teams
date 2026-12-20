@@ -75,6 +75,39 @@ _MENTION = {
 }
 
 
+# 한국어 헤드라인용 국가 앵커(홈 Top Issues 국기 검증). 인도/인도네시아는 서로 겹치지 않게 구분한다.
+_MENTION_KO = {
+    "GB": r"영국|英|영란은행|런던|파운드",
+    "US": r"미국|美|연준|트럼프|월가|뉴욕|워싱턴|백악관|나스닥|다우|미중|미·중|한미|한·미|미일",
+    "HK": r"홍콩|항셍",
+    "CN": r"중국|中|베이징|상하이|위안|인민은행|미중|미·중|한중|한·중|중일|중러",
+    "JP": r"일본|日|일은|닛케이|엔화|도쿄|한일|미일|중일",
+    "SG": r"싱가포르|DBS|OCBC|UOB",
+    "IN": r"인도(?!네시아)|印|RBI|SEBI|센섹스|니프티|루피(?!아)",
+    "VN": r"베트남|하노이|호찌민|호치민",
+    "MM": r"미얀마",
+    "ID": r"인도네시아|인니|자카르타|루피아|OJK|부코핀",
+    "KH": r"캄보디아|프놈펜|프라삭",
+    "TH": r"태국|방콕|바트",
+    "LA": r"라오스|비엔티안",
+}
+
+
+def headline_codes(codes: list | None, headline_en: str | None, headline_ko: str | None) -> list:
+    """홈 Top Issues 국가 태그 중 헤드라인(영·한)에 실제로 나오는 진출국만 남긴다. 없으면 ['GLOBAL'].
+
+    근거 기사의 주제국가가 틀리면(말레이시아 은행 결제한도 → ID, ECB 금리 인상 → US) 엉뚱한 국기가
+    붙었다(2026-12-15~21 69건 중 5건). 미진출국 코드는 앵커가 없어 그대로 둔다."""
+    keep = []
+    for c in codes or []:
+        if c == "GLOBAL" or c not in KB_NETWORK:
+            keep.append(c)
+        elif mentions_country(c, headline_en) or re.search(_MENTION_KO.get(c, r"(?!)"), headline_ko or ""):
+            keep.append(c)
+    keep = [c for c in keep if c != "GLOBAL"] or ["GLOBAL"]
+    return keep
+
+
 def mentions_country(cc: str | None, text: str | None) -> bool:
     """text가 진출국 cc를 언급하는지. 앵커가 없는 국가(미진출국·GLOBAL)는 판단하지 않고 True."""
     pat = _MENTION.get((cc or "").upper())

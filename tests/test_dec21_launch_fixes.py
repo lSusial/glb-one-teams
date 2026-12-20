@@ -105,5 +105,93 @@ class CountrySignalWindowTests(unittest.TestCase):
         self.assertEqual(s["LA"]["state"], "unknown")
 
 
+class BlockedSourceTests(unittest.TestCase):
+    def test_domain_and_publisher_blocked(self):
+        import db
+        conn = sqlite3.connect(":memory:")
+        conn.execute("CREATE TABLE articles_raw (article_id INTEGER, link TEXT, publisher_name TEXT)")
+        conn.executemany("INSERT INTO articles_raw VALUES (?,?,?)", [
+            (1, "https://clb.org.hk/en/business/Hang-Seng-tumbles", "China Labour Bulletin"),
+            (2, "https://finance.biggo.com/news/abc", "BigGo Finance"),
+            (3, "https://news.google.com/rss/articles/CBM123", "Traders Union"),   # 미해소 링크 → 발행사명으로
+            (4, "https://www.scmp.com/business/article/1", "SCMP"),
+            (5, "https://www.reuters.com/markets/notbiggo.com-story/", "Reuters"),  # 경로에 도메인 문자열만 있음
+        ])
+        sql = f"SELECT article_id FROM articles_raw a WHERE 1=1{db.blocked_source_sql('a')}{db.blocked_publisher_sql('a')}"
+        self.assertEqual([r[0] for r in conn.execute(sql)], [4, 5])
+
+
+class HeadlineCodesTests(unittest.TestCase):
+    def test_wrong_source_country_falls_back_to_global(self):
+        import kb_network as K
+        self.assertEqual(K.headline_codes(["ID"], "Malaysian banks cap digital payments at RM10,000",
+                                          "말레이시아 은행, 디지털 결제 1만 링깃 한도"), ["GLOBAL"])
+        self.assertEqual(K.headline_codes(["US"], "ECB raises interest rates again amid Iran war energy inflation",
+                                          "ECB, 이란 전쟁發 에너지 인플레이션에 올해 세 번째 금리 인상"), ["GLOBAL"])
+
+    def test_country_named_only_in_korean_or_by_shorthand_is_kept(self):
+        import kb_network as K
+        self.assertEqual(K.headline_codes(["IN"], "Retail inflation hits 25-month high of 6.2%",
+                                          "인도 11월 소매물가 6.17%…25개월 만의 최고"), ["IN"])
+        self.assertEqual(K.headline_codes(["CN"], "Tariff truce extended", "미중 관세 휴전 연장"), ["CN"])
+        self.assertEqual(K.headline_codes(["ID"], "Indonesia", "인도네시아 금리 인상"), ["ID"])
+        self.assertEqual(K.headline_codes(["IN"], "x", "인도네시아 금리 인상"), ["GLOBAL"])   # 인도 ≠ 인도네시아
+
+
+class DropRepeatsTests(unittest.TestCase):
+    def test_yesterday_rehash_and_same_day_duplicates_dropped(self):
+        import briefing
+        prev = [{"headline_en": "BOJ raises key rate to 1.5% in third hike this year", "source_article_ids": [1]}]
+        items = [
+            {"headline_en": "Bank of Japan raises policy rate to 1.5%, third hike this year", "source_article_ids": [5]},
+            {"headline_en": "RBI minutes show 5-1 vote favouring 50bp hike", "source_article_ids": [6]},
+            {"headline_en": "Rupee slides after RBI minutes", "source_article_ids": [6]},          # 같은 근거 기사
+            {"headline_en": "Singapore adds export curbs on chips", "source_article_ids": [7]},
+        ]
+        out = briefing._drop_repeats(items, prev)
+        self.assertEqual([it["source_article_ids"] for it in out], [[6], [7]])
+
+    def test_new_development_kept(self):
+        import briefing
+        prev = [{"headline_en": "Bank of Japan policy meeting opens; rate hike in focus", "source_article_ids": [1]}]
+        items = [{"headline_en": "BOJ raises key rate to 1.5%, highest in 31 years", "source_article_ids": [2]}]
+        self.assertEqual(len(briefing._drop_repeats(items, prev)), 1)
+
+
+class ThinSourceTests(unittest.TestCase):
+    def test_source_body_len_ignores_html_and_title(self):
+        title = "Trump suggests he wants to try again to fire Fed's Cook - Politico"
+        summary = '<a href="https://x">Trump suggests he wants to try again to fire Fed&#39;s Cook</a>&nbsp;<font>Politico</font>'
+        self.assertLess(tq.source_body_len(title, summary, 0), 30)
+        self.assertEqual(tq.source_body_len(title, summary, 2400), 2400)
+
+    def test_first_sentence(self):
+        self.assertEqual(tq.first_sentence("트럼프가 쿡 이사 해임을 시사했다. 시장은 이를 신호로 받아들일 수 있다."),
+                         "트럼프가 쿡 이사 해임을 시사했다.")
+        self.assertEqual(tq.first_sentence("The U.S. Treasury acted. More follows."), "The U.S. Treasury acted.")
+
+    def test_policy_strips_thin_cards_unless_sibling_has_body(self):
+        conn = sqlite3.connect(":memory:")
+        conn.row_factory = sqlite3.Row
+        conn.execute("CREATE TABLE articles_raw (article_id INTEGER, link TEXT, title TEXT, summary TEXT, "
+                     "full_text TEXT, duplicate_of INTEGER)")
+        conn.executemany("INSERT INTO articles_raw VALUES (?,?,?,?,?,?)", [
+            (1, "https://a/1", "Headline only", "Headline only", None, None),
+            (2, "https://a/2", "Paywalled rep", "Paywalled rep", None, None),
+            (3, "https://b/3", "Sibling", "", "본문 " * 200, 2),             # 형제 기사에 본문 있음
+        ])
+        payload = {"articles": [
+            {"u": "https://a/1", "q": "첫 문장이다. 지어낸 해석이다.", "q_en": "First. Made up.",
+             "expanded_summary": "긴 요약", "expanded_summary_en": "long"},
+            {"u": "https://a/2", "q": "첫 문장이다. 둘째 문장이다.", "expanded_summary": "다출처 종합",
+             "expanded_summary_en": "multi-source"},
+        ]}
+        export_json._apply_thin_source_policy(conn, payload)
+        a, b = payload["articles"]
+        self.assertEqual((a["q"], a["q_en"], a["expanded_summary"], a["expanded_summary_en"]),
+                         ("첫 문장이다.", "First.", "", ""))
+        self.assertEqual((b["q"], b["expanded_summary"]), ("첫 문장이다. 둘째 문장이다.", "다출처 종합"))
+
+
 if __name__ == "__main__":
     unittest.main()

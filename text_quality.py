@@ -210,3 +210,25 @@ def clean_meta_in_payload(node) -> None:
     for v in node.values():
         if isinstance(v, (dict, list)):
             clean_meta_in_payload(v)
+
+
+# ── 제목만 있는 기사 판정 (2026-12-21) ──
+# 본문 없이 제목(+짧은 RSS 스니펫)만으로 만든 카드가 국가 탭의 36%(12/15~21, 130/360)였고, 모델이
+# 제목에 없는 해석("시장은 … 받아들일 수 있다")이나 남의 발언("분석가들은 …")을 지어냈다.
+def source_body_len(title: str | None, summary: str | None, full_text_len: int | None) -> int:
+    """원문에서 제목을 뺀 실제 본문 길이(자). RSS 요약의 HTML 태그·제목 반복은 뺀다."""
+    import html as _html
+    t = (title or '').strip()
+    s = _html.unescape(re.sub(r'<[^>]+>', ' ', summary or ''))
+    for piece in sorted({t, re.sub(r'\s+-\s+[^-]+$', '', t)}, key=len, reverse=True):
+        if piece:
+            s = s.replace(piece, ' ')
+    s = re.sub(r'\s+', ' ', s).strip()
+    return max(int(full_text_len or 0), len(s))
+
+
+def first_sentence(text: str | None) -> str:
+    """첫 문단의 첫 문장(약어 'U.S.' 등은 자르지 않음)."""
+    par = next((p.strip() for p in (text or '').split('\n') if p.strip()), '')
+    sents = _sentences(par)
+    return sents[0] if sents else par

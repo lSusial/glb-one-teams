@@ -17,6 +17,7 @@ from datetime import date, timedelta
 import config
 import db
 import kb_network
+import llm_dedup
 import numeric_guard
 import text_quality
 import export_json
@@ -277,7 +278,7 @@ def run_briefing(
             WHERE {db.effective_country_expr()} = ?
               AND a.ai_score >= ?
               AND COALESCE(NULLIF(a.summary_ko, ''), a.summary_en, '') != ''
-              AND a.duplicate_of IS NULL{dc}{export_json._ARCHIVE_LINK_EXCL if daily else ''}
+              AND a.duplicate_of IS NULL{dc}{export_json._ARCHIVE_LINK_EXCL if daily else db.blocked_source_sql("a")}
             ORDER BY a.published_at DESC, a.article_id ASC
             """,
             (cc, config.AI_SCORE_ACTIVE_THRESHOLD, *dp),
@@ -532,12 +533,56 @@ def _validate_highlight_sources(items: list, rows, limit: int) -> list[dict]:
         src_ccs = {kb_network.route_country(val_of(allowed[aid], "subject_cc") or val_of(allowed[aid], "cc"),
                                             _route_text(allowed[aid])) for aid in valid} - {""}
         codes = sorted(src_ccs - {"GLOBAL"}) or ["GLOBAL"]
+        # 근거 기사의 주제국가가 틀린 경우(말레이시아 기사 → ID 등)를 헤드라인 언급으로 한 번 더 거른다
+        codes = kb_network.headline_codes(codes, en_head, ko_head)
         if codes != item.get("country_codes"):
             log.info("글로벌 핵심 국가 태그 %s → %s: %s", item.get("country_codes"), codes,
                      item.get("headline_ko", "")[:60])
         clean["country_codes"] = codes
         out.append(clean)
     return out
+
+
+def _previous_highlights(conn, tdate: str) -> list:
+    """tdate 직전 날짜의 홈 핵심 항목(없으면 빈 목록)."""
+    row = conn.execute("SELECT items FROM daily_highlights WHERE date < ? ORDER BY date DESC LIMIT 1",
+                       (tdate,)).fetchone()
+    try:
+        return json.loads(row["items"]) or [] if row else []
+    except (TypeError, ValueError):
+        return []
+
+
+def _uncurated_publisher(r, curated: set) -> bool:
+    """검색형 피드(GNews·주제확장·제재 모니터)로 들어왔고 발행사가 media_sources 큐레이션 목록에 없는 기사."""
+    feed = r["feed_name"] or ""
+    if not (feed in config.SEARCH_FEED_NAMES or feed.startswith("GNews")):
+        return False
+    return (r["publisher"] or "").strip().lower() not in curated
+
+
+def _drop_repeats(items: list, prev: list) -> list:
+    """어제 핵심과 사실상 같은 헤드라인, 오늘 목록 안에서 근거 기사·헤드라인이 겹치는 항목을 뺀다.
+
+    2026-12-15~21 홈 핵심의 30%(21/69)가 전날 반복(BOJ 인상 사흘 연속), 같은 날 같은 사건이 여러 칸
+    (12/19 이란 유조선 3칸). 전날 근거 기사는 후보에서 이미 빠지므로 여기서는 다른 기사로 같은
+    내용을 다시 쓴 경우를 거른다 — 회의 개막 → 금리 결정 같은 진전은 겹침이 낮아 남는다."""
+    th = config.HIGHLIGHTS_REPEAT_OVERLAP
+    prev_tok = [llm_dedup._tokens(p.get("headline_en")) for p in prev]
+    kept, kept_tok, kept_ids = [], [], set()
+    for it in items:
+        tok = llm_dedup._tokens(it.get("headline_en"))
+        ids = set(it.get("source_article_ids") or [])
+        if any(llm_dedup.overlap(tok, p) >= th for p in prev_tok):
+            log.info("글로벌 핵심 전일 반복 — 제외: %s", (it.get("headline_ko") or "")[:60])
+            continue
+        if ids & kept_ids or any(llm_dedup.overlap(tok, k) >= th for k in kept_tok):
+            log.info("글로벌 핵심 같은 사건 중복 — 제외: %s", (it.get("headline_ko") or "")[:60])
+            continue
+        kept.append(it)
+        kept_tok.append(tok)
+        kept_ids |= ids
+    return kept
 
 
 def _cap_pool(rows, limit: int, per_country: int) -> list:
@@ -613,24 +658,47 @@ def generate_daily_highlights(
     dc, dp = db.days_clause_data(1)
     # KB 미진출국 제외 — 전 거점 횡단 요약은 KB 진출 거점 기준으로만 구성.
     exc, exp = db.exclude_countries_clause(config.NON_PRESENCE_CODES)
+    cols = db.table_columns(conn)
+    has_pub = "publisher_name" in cols
+    publisher = db.publisher_expr() if has_pub else "m.media_name"
+    blocked_pub = db.blocked_publisher_sql("a") if has_pub else ""
+    has_body_cols = {"full_text", "summary"} <= cols
+    body_sel = ("a.summary AS raw_summary, length(COALESCE(a.full_text, '')) AS ft_len" if has_body_cols
+                else "NULL AS raw_summary, 0 AS ft_len")
 
     rows = conn.execute(
         f"""
         SELECT a.article_id, a.title, a.title_ko, a.summary_ko, a.summary_en,
                a.topics, a.ai_score, a.published_at, a.event_type, a.korean_fi, a.personnel_move,
                m.tier, m.primary_country_code AS cc,
-               {db.effective_country_expr()} AS subject_cc
+               {db.effective_country_expr()} AS subject_cc,
+               m.media_name AS feed_name, {publisher} AS publisher, {body_sel}
         FROM articles_raw a
         JOIN media_sources m ON m.source_id = a.source_id
-        WHERE a.ai_score >= ? AND a.duplicate_of IS NULL{dc}{exc}
+        WHERE a.ai_score >= ? AND a.duplicate_of IS NULL{dc}{exc}{db.blocked_source_sql("a")}{blocked_pub}
         ORDER BY a.ai_score DESC
         LIMIT ?
         """,
         (config.AI_SCORE_ACTIVE_THRESHOLD, *dp, *exp, config.HIGHLIGHTS_MAX_ARTICLES * 3),
     ).fetchall()
+    # 2026-12-21 후보풀 정리: ① 어제 핵심의 근거 기사는 빼고(전일 반복 방지) ② 큐레이션 밖 발행사
+    # (검색 피드 경유) 단독 보도, ③ 제목만 있는 단독 보도는 다른 독립 매체가 같은 사건을 다뤘을 때만 남긴다.
+    prev = _previous_highlights(conn, tdate)
+    prev_ids = {int(a) for it in prev for a in (it.get("source_article_ids") or []) if str(a).isdigit()}
+    curated = {(n or "").lower() for (n,) in conn.execute("SELECT media_name FROM media_sources")
+               if n and n not in config.SEARCH_FEED_NAMES and not n.startswith("GNews")}
+    cm = ranking.cluster_sizes(conn)
+    def solo_weak(r):
+        if cm.get(int(r["article_id"]), 0) > 0:
+            return False
+        thin = has_body_cols and text_quality.source_body_len(
+            r["title"], r["raw_summary"], r["ft_len"]) < config.THIN_SOURCE_CHARS
+        return thin or _uncurated_publisher(r, curated)
+
+    rows = [r for r in rows if int(r["article_id"]) not in prev_ids and not solo_weak(r)]
     # LLM에 넘길 후보풀을 복합 rank_score(ranking.py) 순으로 — ai_score 양자화(동점) 보완.
     # 국가당 상한으로 후보풀 쏠림 방지(현지 피드 물량이 많은 IN·ID가 풀을 채우던 문제).
-    rows = _cap_pool(ranking.order(conn, rows), config.HIGHLIGHTS_MAX_ARTICLES,
+    rows = _cap_pool(ranking.order(conn, rows, cluster_map=cm), config.HIGHLIGHTS_MAX_ARTICLES,
                      config.HIGHLIGHTS_POOL_PER_COUNTRY)
 
     if not rows:
@@ -643,6 +711,10 @@ def generate_daily_highlights(
         for r in rows
     )
     user = f"KB 거점 네트워크: {kb_network.all_context()}\n\n오늘의 상위 기사:\n{bullets}"
+    if prev:
+        user += ("\n\n어제 홈 핵심 — 같은 사건은 새 결정·새 수치 같은 실질적 진전이 있을 때만 다시 넣고, "
+                 "그때는 헤드라인에 그 새 진전을 쓸 것. 같은 사건의 후속·반응 기사는 한 항목으로 합칠 것:\n"
+                 + "\n".join(f"- {p.get('headline_en') or p.get('headline_ko') or ''}" for p in prev))
 
     count = config.HIGHLIGHTS_COUNT
     asked = count + config.HIGHLIGHTS_EXTRA
@@ -654,6 +726,7 @@ def generate_daily_highlights(
         log.warning("글로벌 핵심 — 응답 해석 실패(항목 없음), 1회 재요청")
         data = provider.complete_json(_system_highlights(asked), user, max_tokens=8000)
     items = _validate_highlight_sources(data.get("highlights") or [], rows, asked)
+    items = _drop_repeats(items, prev)
     items = _select_highlights(items, count, config.HIGHLIGHTS_PER_COUNTRY,
                                config.HIGHLIGHTS_MIN_GLOBAL, config.HIGHLIGHTS_MAX_GLOBAL)
 

@@ -92,6 +92,24 @@ def effective_country_expr(article_alias: str = "a", media_alias: str = "m") -> 
     )
 
 
+def blocked_source_sql(article_alias: str = "a") -> str:
+    """config.BLOCKED_SOURCE_DOMAINS(링크 도메인)를 빼는 SQL 조각 — 설정 상수만 써서 리터럴로 만든다."""
+    p = f"{article_alias}." if article_alias else ""
+    link = f"LOWER(COALESCE({p}link, ''))"
+    return "".join(f" AND {link} NOT LIKE '%://{d}/%' AND {link} NOT LIKE '%.{d}/%'"
+                   for d in config.BLOCKED_SOURCE_DOMAINS)
+
+
+def blocked_publisher_sql(article_alias: str = "a") -> str:
+    """config.BLOCKED_PUBLISHERS(발행사명)를 빼는 SQL 조각 — 링크가 news.google.com 그대로라 도메인을
+    모를 때용. publisher_name 컬럼이 있는 쿼리(publisher_expr를 쓰는 곳)에만 붙인다."""
+    if not config.BLOCKED_PUBLISHERS:
+        return ""
+    p = f"{article_alias}." if article_alias else ""
+    names = ", ".join("'" + n.lower().replace("'", "''") + "'" for n in config.BLOCKED_PUBLISHERS)
+    return f" AND LOWER(TRIM(COALESCE({p}publisher_name, ''))) NOT IN ({names})"
+
+
 def publisher_expr(article_alias: str = "a", media_alias: str = "m") -> str:
     """기사별 원발행사를 우선하되 사진 크레딧이면 피드 매체명으로 폴백한다."""
     p = f"TRIM(COALESCE({article_alias}.publisher_name, ''))"

@@ -136,6 +136,10 @@ HIGHLIGHTS_PER_COUNTRY = 2        # 최종 탑이슈에서 한 국가가 차지�
 HIGHLIGHTS_MIN_GLOBAL = 2         # 최종 탑이슈에 GLOBAL 항목 최소 건수(후보가 있을 때)
 HIGHLIGHTS_MAX_GLOBAL = 3         # 최종 탑이슈에 GLOBAL 항목 최대 건수
 HIGHLIGHTS_EXTRA = 5              # 상한 적용 후 탈락분을 채우도록 LLM에 더 요청할 항목 수
+HIGHLIGHTS_REPEAT_OVERLAP = 0.6   # 어제·오늘 다른 항목과 헤드라인 토큰 겹침이 이 이상이면 같은 내용으로 보고 뺀다(2026-12-21)
+# 제목을 뺀 본문(전문 또는 RSS 요약)이 이 길이(자) 미만이고 같은 사건의 다른 매체 기사도 그렇다면
+# '제목만 있는 기사' — 화면엔 긴 요약 없이 카드 요약 첫 문장만, 홈 Top Issues 후보에서는 제외(2026-12-21).
+THIN_SOURCE_CHARS = 150
 
 # '오늘의 핵심 뉴스'(Global) 다양성 — 한 나라·같은 사건 도배 방지
 TOP_NEWS_PER_COUNTRY = 2      # 핵심 뉴스 블록에서 한 국가 최대 노출 수
@@ -225,6 +229,30 @@ SIGNAL_WARN_THRESHOLD = 55   # 이상(70 미만) = 주의, 그 미만 = 경계
 # 뜨고 7일간 상태가 23번 바뀜 → 같은 기간 시뮬레이션에서 7일·5건 기준은 6번.
 SIGNAL_WINDOW_DAYS   = 6     # _date_clause 기준(최신 게시일 포함 7일)
 SIGNAL_MIN_ARTICLES  = 5
+
+# ── 노출 차단 출처 (2026-12-21) ──
+# Google News 검색 피드로 들어오는 콘텐츠팜·AI 재가공·브로커 홍보·SNS. 링크 도메인이나 발행사명이 맞으면
+# 국가 탭·모니터링·홈·브리핑 입력에서 모두 뺀다(수집·채점은 그대로라 목록만 고치면 다음 export부터 반영).
+# 예: clb.org.hk(중국노동통신 도메인에 RTHK·로이터 시황 재가공 글)가 항셍지수 Top Issue 근거였다.
+BLOCKED_SOURCE_DOMAINS = (
+    "clb.org.hk", "biggo.com", "tradersunion.com", "tradingview.com", "wisevoter.com", "legal500.com",
+    "facebook.com", "digg.com", "kalkine.com.au", "kalkine.ca", "mlq.ai", "startupfortune.com", "briefs.co",
+    "ad-hoc-news.de", "indexbox.io", "coingabbar.com", "richtv.io", "londoninsider.co.uk", "moomoo.com",
+    "tipranks.com", "forexfactory.com", "tmgm.com", "primexbt.com", "dailyvoa.com", "journalarta.com",
+    "nacionale.com", "streamlinefeed.co.ke", "equiti.com",
+)
+# 링크가 news.google.com 그대로(미해소)면 도메인을 알 수 없어 발행사명으로도 막는다(소문자 비교).
+BLOCKED_PUBLISHERS = (
+    "biggo finance", "finance.biggo.com", "traders union", "tradingview", "china labour bulletin", "clb.org.hk",
+    "wisevoter", "legal 500", "facebook", "digg", "kalkine", "kalkine.ca", "mlq.ai", "startup fortune",
+    "briefs finance", "ad hoc news", "ad-hoc-news.de", "indexbox", "coingabbar", "richtv.io", "london insider",
+    "moomoo", "tipranks", "forex factory", "www.tmgm.com", "primexbt", "daily voice of asia", "journalarta",
+    "nacionale", "newscord", "newsbreak: local news & alerts", "equiti global", "www.equiti.com",
+    "streamlinefeed.co.ke",
+)
+# 검색형 피드(sources.yaml의 큐레이션 매체가 아님). 여기서 온 기사 중 media_sources에 없는 발행사는
+# 다른 독립 매체가 같은 사건을 보도했을 때만 홈 Top Issues 후보가 된다.
+SEARCH_FEED_NAMES = ("거점국 주제확장", "제재 모니터")   # + 'GNews <국가>' 피드 전부
 
 # ── KB 진출국 / 미진출국 (docs/design_미진출국.md) ─────────────────
 # 진출국 13개(위 INDICATOR_MAP·kb_network.KB_NETWORK와 동일 거점 — 2026-08-28

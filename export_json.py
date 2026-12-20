@@ -138,6 +138,63 @@ def _write_json(name: str, payload: dict) -> None:
         idx.write_text(json.dumps(dates, ensure_ascii=False), encoding="utf-8")
 
 
+def _thin_links(conn, links) -> set:
+    """대표 기사와 같은 사건 형제 기사가 모두 '제목만 있는 기사'(본문 < config.THIN_SOURCE_CHARS)인 링크."""
+    links = [u for u in dict.fromkeys(links) if u]
+    if not links or not {"full_text", "summary", "duplicate_of"} <= db.table_columns(conn):
+        return set()
+    th = config.THIN_SOURCE_CHARS
+    has_body: dict[str, bool] = {}
+    for i in range(0, len(links), 400):
+        chunk = links[i:i + 400]
+        reps = conn.execute(
+            f"""SELECT article_id, link, title, summary, length(COALESCE(full_text, '')) AS ft
+                FROM articles_raw WHERE link IN ({",".join("?" * len(chunk))})""", chunk).fetchall()
+        rep_link = {}
+        for r in reps:
+            rep_link[r["article_id"]] = r["link"]
+            ok = text_quality.source_body_len(r["title"], r["summary"], r["ft"]) >= th
+            has_body[r["link"]] = has_body.get(r["link"], False) or ok
+        ids = list(rep_link)
+        for j in range(0, len(ids), 400):
+            sub = ids[j:j + 400]
+            for s in conn.execute(
+                    f"""SELECT duplicate_of, title, summary, length(COALESCE(full_text, '')) AS ft
+                        FROM articles_raw WHERE duplicate_of IN ({",".join("?" * len(sub))})""", sub):
+                if text_quality.source_body_len(s["title"], s["summary"], s["ft"]) >= th:
+                    has_body[rep_link[s["duplicate_of"]]] = True
+    return {u for u, ok in has_body.items() if not ok}
+
+
+def _apply_thin_source_policy(conn, payload) -> None:
+    """제목만 있는 기사 카드는 긴 요약을 내보내지 않고(모달은 카드 요약으로 폴백) 카드 요약도 첫 문장만
+    남긴다 — 제목만으로 2~4문단을 쓰면서 원문에 없는 해석·발언을 지어내던 문제(2026-12-21)."""
+    cards = []
+
+    def walk(node):
+        if isinstance(node, list):
+            for x in node:
+                walk(x)
+        elif isinstance(node, dict):
+            if node.get("u") and ("q" in node or "expanded_summary" in node):
+                cards.append(node)
+            for v in node.values():
+                if isinstance(v, (dict, list)):
+                    walk(v)
+
+    walk(payload)
+    thin = _thin_links(conn, [c["u"] for c in cards])
+    for c in cards:
+        if c["u"] not in thin:
+            continue
+        for k in ("q", "q_en"):
+            if c.get(k):
+                c[k] = text_quality.first_sentence(c[k])
+        for k in ("expanded_summary", "expanded_summary_en"):
+            if k in c:
+                c[k] = ""
+
+
 def _inject_html(template, tag_id: str, out_name: str, payload: dict) -> None:
     """템플릿(web/*.html)의 <script id="{tag_id}">null</script>에 payload를 주입해
     자기완결 HTML(data/export/{out_name}.html)로 저장 — 오프라인 열람/Pages 배포 겸용."""
@@ -321,7 +378,7 @@ def _daily_highlights(conn) -> list:
                    a.link, a.published_at, a.topics, {db.publisher_expr()} AS media_name,
                    {db.effective_country_expr()} AS cc
             FROM articles_raw a JOIN media_sources m ON m.source_id = a.source_id
-            WHERE a.article_id IN ({placeholders})""",
+            WHERE a.article_id IN ({placeholders}){db.blocked_source_sql("a")}{db.blocked_publisher_sql("a")}""",
         ids,
     ).fetchall()
     by_id = {int(r["article_id"]): r for r in rows}
@@ -351,6 +408,12 @@ def _daily_highlights(conn) -> list:
             if aid in by_id:
                 source_articles.append(card(by_id[aid]))
         item["source_articles"] = source_articles
+        # 근거가 전부 차단 출처(config.BLOCKED_*)면 출처 없는 핵심이 되므로 뺀다(2026-12-21)
+        if item.get("source_article_ids") and not source_articles:
+            continue
+        # 저장된 국가 태그도 헤드라인 언급으로 검증(생성 시점 검증이 없던 기존 데이터 포함)
+        item["country_codes"] = kb_network.headline_codes(item.get("country_codes"), item.get("headline_en"),
+                                                         item.get("headline_ko"))
         # 보류 export: 근거 기사가 보류됐거나 원래 없던 항목은 출처 없는 핵심이 되므로 뺀다
         if _HOLD_ACTIVE and (not source_articles or len(source_articles) < len(set(item.get("source_article_ids") or []))):
             continue
@@ -586,7 +649,8 @@ _ARCHIVE_LINK_EXCL = (" AND a.link NOT LIKE '%/tag/%' AND a.link NOT LIKE '%/tag
                       # Political History: November 26, 2012, Mark Carney named Governor of the Bank of England"가
                       # '카니, 영국 중앙은행 총재 임명'으로 노출됨(LIKE는 ASCII 대소문자 무시).
                       " AND a.title NOT LIKE '%today in % history%' AND a.title NOT LIKE '%this day in history%'"
-                      " AND a.title NOT LIKE '%on this day%' AND a.title NOT LIKE '%years ago today%'")
+                      " AND a.title NOT LIKE '%on this day%' AND a.title NOT LIKE '%years ago today%'"
+                      + db.blocked_source_sql("a"))   # 콘텐츠팜 등 차단 출처(config.BLOCKED_*, 2026-12-21)
 _RL_MAX = 4   # 모달 '관련 기사 링크' 최대 개수(본 기사 포함 — 원문 1 + 같은 사건 3). 2026-09-29 5→4
 _RELATED_MIN_OVERLAP = 0.12
 _RELATED_SAME_TEXT = 0.45   # 제목 앵커가 없어도 같은 사건으로 볼 본문 겹침(사실상 같은 기사 재탕)
@@ -1048,7 +1112,7 @@ def export_countries(conn, active_only: bool = True, days: int = 1, write: bool 
             FROM articles_raw a
             JOIN media_sources m ON m.source_id = a.source_id
             WHERE {db.effective_country_expr()} = ?
-              AND {where}{dc}{_ARCHIVE_LINK_EXCL}
+              AND {where}{dc}{_ARCHIVE_LINK_EXCL}{db.blocked_publisher_sql("a")}
             ORDER BY {order}
             LIMIT {60 if active_only else 20}
             """,
@@ -1161,6 +1225,7 @@ def export_countries(conn, active_only: bool = True, days: int = 1, write: bool 
     }
     if not write:
         return payload
+    _apply_thin_source_policy(conn, payload)      # 제목만 있는 기사: 긴 요약 비노출·카드 요약 첫 문장(2026-12-21)
     text_quality.clean_meta_in_payload(payload)   # 요약 속 "원문은 제목만…" 메타 문장 제거(2026-12-21)
     _write_json("countries", payload)
     path = config.EXPORT_DIR / "countries.json"
@@ -1622,6 +1687,7 @@ def export_pulse(conn, days: int | None = None) -> dict:
         "country_signals": _compute_country_signals(conn, days=days),
         "market_ticker": _market_ticker(conn),
     }
+    _apply_thin_source_policy(conn, payload)      # 제목만 있는 기사: 긴 요약 비노출·카드 요약 첫 문장(2026-12-21)
     text_quality.clean_meta_in_payload(payload)   # 요약 속 "원문은 제목만…" 메타 문장 제거(2026-12-21)
     _write_json("pulse", payload)
 
@@ -1855,6 +1921,7 @@ def export_topics(conn, days: int | None = None) -> dict:
         "days": days,
         "categories": cats,
     }
+    _apply_thin_source_policy(conn, payload)      # 제목만 있는 기사: 긴 요약 비노출·카드 요약 첫 문장(2026-12-21)
     text_quality.clean_meta_in_payload(payload)   # 요약 속 "원문은 제목만…" 메타 문장 제거(2026-12-21)
     _write_json("topics", payload)
     _inject_html(_TOPICS_TEMPLATE, "topics-data", "topics", payload)
