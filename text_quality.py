@@ -263,7 +263,8 @@ def padded_translation(en: str | None, ko: str | None) -> bool:
     return count(en) == 1 and count(ko) > 1
 
 
-_REV_WORDS = re.compile(r'(?<![a-z])(?:eht|dna|fo|ot|ni|taht|htiw|rof)(?![a-z])', re.I)
+# 뒤집어도 영어·베트남어·인니어 단어가 아닌 흔한 기능어만(ta·sa·si·sah는 현지어라 제외) — 510351 줄은 기존 목록에선 'dna' 하나뿐이라 안 걸렸다(2026-12-22).
+_REV_WORDS = re.compile(r'(?<![a-z])(?:eht|dna|fo|ot|ni|taht|htiw|rof|yb|eb|nac|lliw|morf|esuaceb)(?![a-z])', re.I)
 _FWD_WORDS = re.compile(r'(?<![a-z])(?:the|and|of|that|with|for)(?![a-z])', re.I)
 
 

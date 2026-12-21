@@ -159,6 +159,16 @@ class FulltextBudgetTests(unittest.TestCase):
         self.assertEqual(T.drop_reversed_lines(f'Readable first line of the story.\n{rev}'),
                          'Readable first line of the story.')
 
+    def test_reversed_line_with_one_common_marker_is_dropped(self):
+        # article_id=510351 실제 줄 — 기존 표지어는 'dna' 하나뿐이라 안 걸렸다(2026-12-22).
+        rev = '.snoitidnoc rehtaew no sdneped tuptuo esuaceb etautculf nac noitareneg rewop dniw dna raloS'
+        self.assertEqual(T.drop_reversed_lines(f'Readable first line of the story.\n{rev}'),
+                         'Readable first line of the story.')
+
+    def test_forward_line_with_short_words_is_kept(self):
+        text = 'Readable first line.\nIt is said the bank can lend as it has been told by the regulator.'
+        self.assertEqual(T.drop_reversed_lines(text), text)
+
 
 class PublishedWeekdayTests(unittest.TestCase):
     def test_weekday_is_given(self):
