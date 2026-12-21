@@ -18,6 +18,7 @@ import llm_expand
 import llm_translate
 import numeric_guard
 import taxonomy
+import semantic_check
 
 
 class Provider:
@@ -1407,6 +1408,8 @@ class DailyHighlightsReturnTests(unittest.TestCase):
             model_id = 'test:model'
 
             def complete_json(self, system, user, **kw):
+                if system == semantic_check._SYSTEM:   # 2026-12-21 영한 의미 대조 콜은 세지 않는다
+                    return {}
                 calls.append(kw.get('max_tokens'))
                 return {} if len(calls) == 1 else good
 

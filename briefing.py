@@ -16,9 +16,11 @@ from datetime import date, timedelta
 
 import config
 import db
+import check_stats
 import kb_network
 import llm_dedup
 import numeric_guard
+import semantic_check
 import text_quality
 import export_json
 import ranking
@@ -442,12 +444,48 @@ def run_briefing(
         else:
             break
     conn.commit()
+    verify_briefing_ko(conn, provider, bdate, briefing_type)
 
     log.info(
         "브리핑 완료 — 국가=%d  작성=%d  (%s / %s)",
         stats["countries"], stats["written"], bdate, briefing_type,
     )
     return stats
+
+
+def verify_briefing_ko(conn, provider, bdate: str, briefing_type: str) -> dict:
+    """그날 저장한 국가 브리핑의 한국어(요약·전망)를 영문 기준본과 의미 대조해 틀린 곳만 고친다(LLM 1콜).
+
+    고친 문장이 금액·외국 문자 검사를 통과하지 못하면 원문을 두고 건수만 남긴다."""
+    try:
+        rows = conn.execute(
+            """SELECT cc, summary, summary_en, outlook, outlook_en FROM country_briefings
+               WHERE briefing_date = ? AND briefing_type = ? AND COALESCE(model, '') NOT LIKE 'rules:%'""",
+            (bdate, briefing_type)).fetchall()
+    except Exception:   # noqa: BLE001 — 구 스키마(테스트) 호환
+        return {"fixed": 0, "unfixed": 0}
+    fields = {"s": ("summary", "summary_en"), "o": ("outlook", "outlook_en")}
+    pairs = [{"id": f"{k}:{r['cc']}", "en": r[en], "ko": r[ko]}
+             for r in rows for k, (ko, en) in fields.items()]
+    res = semantic_check.check_pairs(provider, pairs)
+    fixed = unfixed = 0
+    for pid, r in res.items():
+        if r["ok"]:
+            continue
+        k, cc = pid.split(":", 1)
+        if r["fixed"]:
+            conn.execute(f"UPDATE country_briefings SET {fields[k][0]} = ? "
+                         "WHERE cc = ? AND briefing_date = ? AND briefing_type = ?",
+                         (r["fixed"], cc, bdate, briefing_type))
+            fixed += 1
+            log.warning("%s 브리핑 한국어 의미 오류 수정(국가=%s): %s", briefing_type, cc, r["issue"])
+        else:
+            unfixed += 1
+            log.warning("%s 브리핑 한국어 의미 오류 — 수정안 검증 실패(국가=%s): %s", briefing_type, cc, r["issue"])
+    conn.commit()
+    check_stats.bump("ko_fixed", fixed)
+    check_stats.bump("ko_unfixed", unfixed)
+    return {"fixed": fixed, "unfixed": unfixed}
 
 
 _CREATE_HIGHLIGHTS = """
@@ -627,6 +665,57 @@ def _merge_same_events(provider, items: list, rows) -> list:
     return [it for i, it in enumerate(items, 1) if i not in drop]
 
 
+def _verify_highlights_ko(conn, provider, items: list) -> list:
+    """홈 핵심 헤드라인과 근거 기사(제목·카드 요약·긴 요약)의 한국어를 영문과 의미 대조(LLM 1콜).
+
+    헤드라인이 틀렸는데 검증된 수정안이 없으면 그 항목을 뺀다. 근거 기사 필드는 수정안이 있을 때만 고친다
+    (12/20·21 '한국의 대미 무역적자' — 헤드라인·카드 요약·긴 요약 세 곳이 모두 같은 반전)."""
+    ids = sorted({int(a) for it in items for a in (it.get("source_article_ids") or []) if str(a).isdigit()})
+    cols = db.table_columns(conn)
+    col = {"t": ("title_ko", "title_en"), "s": ("summary_ko", "summary_en"),
+           "x": ("expanded_summary", "expanded_summary_en")}
+    col = {k: v for k, v in col.items() if set(v) <= cols}
+    rows = []
+    if ids and col:
+        sel = ", ".join(sorted({c for v in col.values() for c in v}))
+        rows = conn.execute(f"SELECT article_id, {sel} FROM articles_raw WHERE article_id IN "
+                            f"({','.join('?' * len(ids))})", ids).fetchall()
+    pairs = [{"id": f"h{i}", "en": it.get("headline_en"), "ko": it.get("headline_ko")} for i, it in enumerate(items)]
+    pairs += [{"id": f"{k}{r['article_id']}", "en": r[en], "ko": r[ko]}
+              for r in rows for k, (ko, en) in col.items()]
+    res = semantic_check.check_pairs(provider, pairs)
+    fixed = unfixed = 0
+    kept = []
+    for i, it in enumerate(items):
+        r = res.get(f"h{i}")
+        if r and not r["ok"]:
+            if not r["fixed"]:
+                unfixed += 1
+                log.warning("글로벌 핵심 한국어 의미 오류(수정안 없음) — 제외: %s | %s",
+                            (it.get("headline_ko") or "")[:60], r["issue"])
+                continue
+            log.warning("글로벌 핵심 한국어 의미 오류 수정: %s → %s | %s",
+                        (it.get("headline_ko") or "")[:60], r["fixed"][:60], r["issue"])
+            it = dict(it, headline_ko=r["fixed"])
+            fixed += 1
+        kept.append(it)
+    for pid, r in res.items():
+        if pid[0] not in col or r["ok"]:
+            continue
+        if r["fixed"]:
+            conn.execute(f"UPDATE articles_raw SET {col[pid[0]][0]} = ? WHERE article_id = ?",
+                         (r["fixed"], int(pid[1:])))
+            fixed += 1
+            log.warning("근거 기사 한국어 의미 오류 수정(article_id=%s, %s): %s", pid[1:], col[pid[0]][0], r["issue"])
+        else:
+            unfixed += 1
+            log.warning("근거 기사 한국어 의미 오류 — 수정안 검증 실패(article_id=%s): %s", pid[1:], r["issue"])
+    conn.commit()
+    check_stats.bump("ko_fixed", fixed)
+    check_stats.bump("ko_unfixed", unfixed)
+    return kept
+
+
 def _cap_pool(rows, limit: int, per_country: int) -> list:
     """rank 순 후보에서 국가(주제국가, GLOBAL 포함)당 per_country건까지만 담아 limit건 후보풀을 만든다."""
     out, used = [], {}
@@ -794,6 +883,7 @@ def generate_daily_highlights(
     items = _merge_same_events(provider, items, rows)
     items = _select_highlights(items, count, config.HIGHLIGHTS_PER_COUNTRY,
                                config.HIGHLIGHTS_MIN_GLOBAL, config.HIGHLIGHTS_MAX_GLOBAL)
+    items = _verify_highlights_ko(conn, provider, items)
 
     if not items:
         log.info("글로벌 핵심 — LLM이 0개 반환, 스킵")

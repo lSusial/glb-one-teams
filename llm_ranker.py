@@ -25,7 +25,9 @@ from __future__ import annotations
 import json
 import logging
 import re
+from datetime import date
 
+import check_stats
 import config
 import db
 import kb_network
@@ -204,6 +206,8 @@ def ensure_columns(conn) -> None:
         ("ai_score_factors", "ALTER TABLE articles_raw ADD COLUMN ai_score_factors TEXT"),
         ("market_importance", "ALTER TABLE articles_raw ADD COLUMN market_importance INTEGER"),
         ("kb_relevance", "ALTER TABLE articles_raw ADD COLUMN kb_relevance INTEGER"),
+        # 보도된 사건의 연도 — 옛 기사 재유통(2020년 사건이 2026년 게시일로 수집) 판별용. 2026-12-21 신설.
+        ("event_year", "ALTER TABLE articles_raw ADD COLUMN event_year INTEGER"),
     ])
 
 
@@ -227,6 +231,17 @@ _STYLE_AND_SYNTH_BLOCK = (
     "not just paraphrase a single source, and do not copy any one source's exact sentence structure "
     "or wording. If only one source is given, summarize that source normally."
     + numeric_guard.PRESERVE_MONEY_PROMPT
+    + "\n\nevent_year: the year (4 digits) of the newest development the article actually reports — "
+    "a 2026 verdict in a 2019 fraud case is 2026; a report released now on last year's data is the "
+    "release year. If the article itself describes an old event (a resignation, deal or speech from "
+    "years before the publication date) with nothing new, give that old year. Use null only if no year "
+    "can be determined."
+)
+
+# 제목만 있는 기사(본문·요약이 사실상 없음) — 모델이 제목에서 배경·전망을 지어내 2~4문장으로 늘리던 문제(12/21 점검: 국가 카드 36%)
+_THIN_INPUT_NOTE = (
+    "\n\n[입력이 제목뿐임: summary_en은 제목이 말하는 사실을 정확히 한 문장으로만 쓸 것 — "
+    "배경·해석·전망·인용·수치를 덧붙이지 말 것]"
 )
 
 
@@ -242,7 +257,8 @@ def _system_prompt() -> str:
         '"summary_en": "2-4 sentence English summary", '
         '"topics": ["TOPIC_CODE", ...], '
         '"event_type": ["EVENT_CODE", ...] (0-3, empty list if none apply), '
-        '"primary_country": "ISO2 code of the country the article is ABOUT, or GLOBAL"}\n\n'
+        '"primary_country": "ISO2 code of the country the article is ABOUT, or GLOBAL", '
+        '"event_year": year of the reported development (integer) or null}\n\n'
         "Choose topics ONLY from these codes. Put the PRIMARY topic FIRST — exactly one main category the article is chiefly about; the first item drives filtering, so be decisive. Add at most 2 SECONDARY topics only if clearly relevant (usually 0-1):\n"
         + taxonomy.prompt_reference()
         + "\n\nChoose event_type ONLY from these codes (multiple allowed, max 3; empty if the "
@@ -274,7 +290,8 @@ def _system_prompt_light() -> str:
         '"summary_en": "2-4 sentence English summary", '
         '"topics": ["TOPIC_CODE", ...], '
         '"event_type": ["EVENT_CODE", ...] (0-3, empty list if none apply), '
-        '"primary_country": "ISO2 code of the country the article is ABOUT, or GLOBAL"}\n\n'
+        '"primary_country": "ISO2 code of the country the article is ABOUT, or GLOBAL", '
+        '"event_year": year of the reported development (integer) or null}\n\n'
         "Choose topics ONLY from these codes. Put the PRIMARY topic FIRST — exactly one main category the article is chiefly about; the first item drives filtering, so be decisive. Add at most 2 SECONDARY topics only if clearly relevant (usually 0-1):\n"
         + taxonomy.prompt_reference()
         + "\n\nChoose event_type ONLY from these codes (multiple allowed, max 3; empty if the "
@@ -339,6 +356,25 @@ def _published_line(row) -> str:
             if d else "")
 
 
+def _event_year(value) -> int | None:
+    try:
+        y = int(str(value).strip()[:4])
+    except (TypeError, ValueError):
+        return None
+    return y if 1900 <= y <= 2100 else None
+
+
+def _stale_event(event_year: int | None, published_at: str | None) -> bool:
+    """사건 연도가 게시 연도보다 STALE_EVENT_YEARS 이상 오래됐나. 게시일이 없으면 오늘 기준."""
+    if event_year is None:
+        return False
+    try:
+        pub_year = int((published_at or "")[:4])
+    except ValueError:
+        pub_year = date.today().year
+    return event_year <= pub_year - config.STALE_EVENT_YEARS
+
+
 def _source_snippet(row) -> str:
     body = (row["full_text"] or "").strip() or (row["summary"] or "").strip()
     return body[:config.SYNTH_SNIPPET_MAXLEN]
@@ -395,7 +431,7 @@ def run_rank(conn, provider: LLMProvider | None = None,
     ).fetchall()
 
     stats = dict(total=len(rows), ranked=0, active=0, synthesized=0, failed=0,
-                 source_conflicts=0)
+                 source_conflicts=0, stale_capped=0, thin_inputs=0)
 
     # 요청 일괄 구성 → 배치 제출(50% 할인) 또는 동기 폴백
     requests, row_by_id, source_links_by_id, source_conflict_by_id = [], {}, {}, {}
@@ -406,6 +442,9 @@ def run_rank(conn, provider: LLMProvider | None = None,
 
         backup_body = not (r["full_text"] or "").strip() and any(
             (src["full_text"] or "").strip() for src in siblings)
+        thin = all(not (src["full_text"] or "").strip()
+                   and text_quality.source_body_len(src["title"], src["summary"], 0) < config.THIN_SOURCE_CHARS
+                   for src in [r, *siblings])
         if total_n >= config.SYNTH_MIN_SOURCES or backup_body:
             blocks, links = [], []
             sources = [r] + list(siblings)
@@ -450,6 +489,9 @@ def run_rank(conn, provider: LLMProvider | None = None,
             system = system_light
             user = f"매체: {r['media_name']}  국가: {r['cc']}\n{content_block}"
         # 인도네시아식 금액(Rp 2.354 T)을 영어식으로 바꿔 넘긴다 — 모델이 그대로 'Rp 2.354 trillion'으로 옮겨 1,000배 오독되던 문제
+        if thin:
+            user += _THIN_INPUT_NOTE
+            stats["thin_inputs"] += 1
         user = numeric_guard.normalize_id_amounts(_published_line(r) + user)
         requests.append((cid, system, user, 700))
         row_by_id[cid] = r
@@ -468,6 +510,13 @@ def run_rank(conn, provider: LLMProvider | None = None,
             log.warning("랭커 응답 무효 — 저장 안 함(article_id=%s)", r["article_id"])
             continue
         market_importance, kb_relevance = _score_dimensions(score_factors)
+        event_year = _event_year(data.get("event_year"))
+        if _stale_event(event_year, r["published_at"]) and score > config.STALE_EVENT_MAX_SCORE:
+            log.warning("옛 사건 재유통 — 점수 %d→%d (article_id=%s, 사건 %s년, 게시 %s): %s",
+                        score, config.STALE_EVENT_MAX_SCORE, r["article_id"], event_year,
+                        (r["published_at"] or "")[:10], (r["title"] or "")[:80])
+            score = config.STALE_EVENT_MAX_SCORE
+            stats["stale_capped"] += 1
         title_ko = str(data.get("title_ko") or "")[:60]
         summary_en = str(data.get("summary_en") or "")[:1500]
         topics = taxonomy.validate(data.get("topics", []))
@@ -494,12 +543,13 @@ def run_rank(conn, provider: LLMProvider | None = None,
                SET ai_score = ?, ai_score_factors = ?, market_importance = ?, kb_relevance = ?,
                    title_ko = ?, title_en = ?, summary_en = ?, topics = ?,
                    event_type = ?, source_links = ?, source_conflict = ?,
-                   primary_country = ?, ai_model = ?
+                   primary_country = ?, ai_model = ?, event_year = ?
                WHERE article_id = ?""",
             (score, json.dumps(score_factors, ensure_ascii=False) if score_factors else None,
              market_importance, kb_relevance,
              title_ko, title_en, summary_en, ",".join(topics), ",".join(event_types),
-             source_links, source_conflict, primary_country, provider.model_id, r["article_id"]),
+             source_links, source_conflict, primary_country, provider.model_id, event_year,
+             r["article_id"]),
         )
         if redo_days or article_ids is not None:
             # 영어 기준본이 바뀌었으므로 한국어 번역·모달요약을 무효화 → translate/expand 재생성
@@ -513,10 +563,14 @@ def run_rank(conn, provider: LLMProvider | None = None,
             stats["active"] += 1
     conn.commit()
 
+    check_stats.bump("stale_capped", stats["stale_capped"])
+    check_stats.bump("thin_inputs", stats["thin_inputs"])
+
     log.info(
-        "랭킹 완료 — 처리=%d  실패보존=%d  ACTIVE(>=%d)=%d  다출처종합=%d  출처충돌=%d",
+        "랭킹 완료 — 처리=%d  실패보존=%d  ACTIVE(>=%d)=%d  다출처종합=%d  출처충돌=%d  옛사건차단=%d  제목만=%d",
         stats["ranked"], stats["failed"], config.AI_SCORE_ACTIVE_THRESHOLD,
         stats["active"], stats["synthesized"], stats["source_conflicts"],
+        stats["stale_capped"], stats["thin_inputs"],
     )
     return stats
 

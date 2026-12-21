@@ -146,6 +146,11 @@ HIGHLIGHTS_REPEAT_OVERLAP = 0.6   # 어제·오늘 다른 항목과 헤드라인
 # '제목만 있는 기사' — 화면엔 긴 요약 없이 카드 요약 첫 문장만, 홈 Top Issues 후보에서는 제외(2026-12-21).
 THIN_SOURCE_CHARS = 150
 
+# 옛 기사 재유통 차단(2026-12-21) — 랭커가 보도된 사건의 연도(event_year)를 함께 내고, 게시 연도보다
+# 이만큼 이상 오래된 사건이면 ACTIVE 아래로 점수를 묶는다(12/16 Yeni Safak '태국 외무장관 사임'=2020년 사건).
+STALE_EVENT_YEARS = 2
+STALE_EVENT_MAX_SCORE = 30
+
 # '오늘의 핵심 뉴스'(Global) 다양성 — 한 나라·같은 사건 도배 방지
 TOP_NEWS_PER_COUNTRY = 2      # 핵심 뉴스 블록에서 한 국가 최대 노출 수
 TOP_NEWS_SIM         = 0.5    # 제목 유사도 이 이상이면 근접 중복으로 제외(0~1)

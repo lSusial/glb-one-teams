@@ -14,6 +14,7 @@ from collections import Counter
 from datetime import date, timedelta
 from pathlib import Path
 
+import check_stats
 import config
 import db
 import export_json
@@ -38,7 +39,12 @@ METRICS = [
     ("thin_countries", "기사 0~1건 국가(국)", True),
     ("signal_changes", "신호 변경(국)", True),
     ("cards", "국가탭 카드 수", False),
+    ("ko_fixed", "영한 의미 오류 수정(건)", True),
+    ("ko_unfixed", "영한 의미 오류 미수정·제외(건)", True),
+    ("stale_capped", "옛 사건 차단(건)", True),
+    ("thin_inputs", "제목만 입력 1문장 처리(건)", True),
 ]
+_CHECK_KEYS = ("ko_fixed", "ko_unfixed", "stale_capped", "thin_inputs")
 
 
 def _load(d: Path, name: str) -> dict:
@@ -72,6 +78,7 @@ def compute(conn, snap: str, archive: Path | None = None) -> dict:
     countries, pulse = _load(d, "countries"), _load(d, "pulse")
     if not countries or not pulse:
         return {}
+    checks = check_stats.load(snap)
     prev_dates = sorted(x.name for x in archive.iterdir() if x.is_dir() and x.name < snap)
     prev = archive / prev_dates[-1] if prev_dates else None
     prev_countries = _load(prev, "countries") if prev else {}
@@ -158,6 +165,8 @@ def compute(conn, snap: str, archive: Path | None = None) -> dict:
         "thin_countries": sum(1 for c in clist if len(c.get("articles", [])) <= 1),
         "signal_changes": (sum(1 for c in clist if prev_sig.get(c["cc"]) not in (None, c.get("signal")))
                            if prev_sig else None),
+        # 생성 단계 검증 건수(check_stats) — 기록이 없는 날(12/21 이전)은 '-'
+        **{k: checks.get(k) for k in _CHECK_KEYS},
     }
 
 

@@ -55,6 +55,7 @@ def _load_dotenv(path: Path = Path(__file__).parent / ".env") -> None:
 
 _load_dotenv()
 
+import check_stats
 import collector
 import config
 import db
@@ -757,6 +758,7 @@ def main():
                      help="[ranker] 루브릭 선택 (기본: both)")
 
     args = p.parse_args()
+    check_stats.ENABLED = True   # 검증 건수 기록은 CLI 실행에서만(테스트가 data/를 건드리지 않게)
     {
         "init": cmd_init, "fetch": cmd_fetch, "filter": cmd_filter,
         "dedup": cmd_dedup, "korean-fi": cmd_korean_fi, "personnel": cmd_personnel,
