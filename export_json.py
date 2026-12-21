@@ -1007,7 +1007,7 @@ def country_watch_candidate_ids(conn, days: int = 1) -> dict[str, list[int]]:
     rows = conn.execute(
         f"""SELECT a.article_id, {db.effective_country_expr()} AS cc,
                    a.title, a.title_ko, {title_en} AS title_en, a.published_at,
-                   a.ai_score, {tier} AS tier
+                   a.ai_score, {tier} AS tier, a.topics
             FROM articles_raw a JOIN media_sources m ON m.source_id=a.source_id
             WHERE a.duplicate_of IS NULL
               AND a.ai_score >= ? AND a.ai_score < ?{dc}
@@ -1023,6 +1023,10 @@ def country_watch_candidate_ids(conn, days: int = 1) -> dict[str, list[int]]:
     for r in rows:
         cc = r["cc"]
         if cc not in _FLAGS or active_counts.get(cc, 0) >= config.COUNTRY_WATCH_TRIGGER:
+            continue
+        if "SOCIETY" in (r["topics"] or "") and r["ai_score"] >= config.SOCIETY_ACTIVE_FLOOR:
+            # 사회 예외 경로로 이미 국가탭에 나가고 active_counts에도 잡힌 기사 — 관심 기사로 또 넣으면
+            # 같은 카드가 두 번 뜬다(12/21 TH 'BBL 중소기업 대출', 11/13 MM·12/03 HK·KH·12/10 GB).
             continue
         slot = out.setdefault(cc, [])
         if len(slot) >= config.COUNTRY_WATCH_MAX - active_counts.get(cc, 0):
@@ -1174,6 +1178,8 @@ def export_countries(conn, active_only: bool = True, days: int = 1, write: bool 
                     """,
                     ids,
                 ).fetchall()
+                have = {a["article_id"] for a in rows}
+                watch_rows = [a for a in watch_rows if a["article_id"] not in have]
                 rows = rows + watch_rows[:config.COUNTRY_WATCH_MAX - len(rows)]
                 watch_ids = {a["article_id"] for a in watch_rows}
 
