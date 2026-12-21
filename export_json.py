@@ -138,6 +138,27 @@ def _write_json(name: str, payload: dict) -> None:
         idx.write_text(json.dumps(dates, ensure_ascii=False), encoding="utf-8")
 
 
+def cap_highlight_countries(items: list) -> list:
+    """저장된 홈 핵심에 진출국당 HIGHLIGHTS_PER_COUNTRY_MAX 상한을 적용(중요도 순서 유지). 그러면
+    HIGHLIGHTS_MIN_COUNT에 못 미칠 때만 뺀 항목을 앞에서부터 되살린다 — 생성 규칙과 같은 기준을
+    기존 데이터(12/21 인도 4/10건)에도 적용."""
+    hard, floor = config.HIGHLIGHTS_PER_COUNTRY_MAX, config.HIGHLIGHTS_MIN_COUNT
+    kept, skipped, used = [], [], {}
+    for i, it in enumerate(items):
+        codes = [c for c in it.get("country_codes") or [] if c != "GLOBAL"]
+        if any(used.get(c, 0) >= hard for c in codes):
+            skipped.append(i)
+            continue
+        kept.append(i)
+        for c in codes:
+            used[c] = used.get(c, 0) + 1
+    for i in skipped:
+        if len(kept) >= floor:
+            break
+        kept.append(i)
+    return [items[i] for i in sorted(kept)]
+
+
 def _thin_links(conn, links) -> set:
     """대표 기사와 같은 사건 형제 기사가 모두 '제목만 있는 기사'(본문 < config.THIN_SOURCE_CHARS)인 링크."""
     links = [u for u in dict.fromkeys(links) if u]
@@ -420,7 +441,7 @@ def _daily_highlights(conn) -> list:
         if _HOLD_ACTIVE and (not source_articles or len(source_articles) < len(set(item.get("source_article_ids") or []))):
             continue
         kept.append(item)
-    return kept
+    return cap_highlight_countries(kept)   # 진출국당 상한(생성 규칙과 동일, 2026-12-21)
 
 
 def _daily_quiz(conn) -> dict | None:

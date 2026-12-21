@@ -676,8 +676,25 @@ def _select_highlights(items: list, count: int, per_country: int,
             chosen[idx] = spare.pop(0)
         need -= 1
 
+    # 빈 칸 채우기: 진출국당 HIGHLIGHTS_PER_COUNTRY_MAX까지만 — 2026-12-21 상한 무시 채우기로 인도가
+    # 10건 중 4건. 그래도 HIGHLIGHTS_MIN_COUNT에 못 미칠 때만 상한 없이 채운다(빈 화면보다 쏠림이 낫다).
+    def used_of():
+        used = {}
+        for x in chosen:
+            for c in x["country_codes"]:
+                used[c] = used.get(c, 0) + 1
+        return used
+
+    hard = config.HIGHLIGHTS_PER_COUNTRY_MAX
     for it in items:
         if len(chosen) >= count:
+            break
+        used = used_of()
+        if it not in chosen and not any(used.get(c, 0) >= (max_global if c == "GLOBAL" else hard)
+                                        for c in it["country_codes"]):
+            chosen.append(it)
+    for it in items:
+        if len(chosen) >= min(config.HIGHLIGHTS_MIN_COUNT, count):
             break
         if it not in chosen:
             chosen.append(it)

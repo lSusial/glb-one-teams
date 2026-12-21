@@ -259,5 +259,30 @@ class QualityKpiTests(unittest.TestCase):
         self.assertEqual((k["uncurated_pct"], k["top_flag_mismatch"], k["signal_changes"]), (50.0, 0, 0))
 
 
+class HighlightCountryCapTests(unittest.TestCase):
+    def _it(self, cc, name):
+        return {"country_codes": [cc], "headline_ko": name}
+
+    def test_select_does_not_overfill_one_country_when_min_count_met(self):
+        import briefing
+        items = [self._it("IN", f"in{i}") for i in range(6)] + [self._it(c, c) for c in ("ID", "JP", "CN", "SG", "US")]
+        out = briefing._select_highlights(items, 10, 2, 0, 3)
+        names = [i["headline_ko"] for i in out]
+        self.assertEqual(sum(n.startswith("in") for n in names), 3)   # 1차 2건 + 채우기 1건까지만
+        self.assertEqual(len(out), 8)                                   # 10건을 억지로 채우지 않음
+
+    def test_select_fills_past_cap_only_to_min_count(self):
+        import briefing
+        items = [self._it("IN", f"in{i}") for i in range(8)] + [self._it("ID", "id0")]
+        out = briefing._select_highlights(items, 10, 2, 0, 3)
+        self.assertEqual(len(out), 8)
+
+    def test_export_cap_on_stored_items(self):
+        items = [self._it(c, n) for c, n in [("IN", "a"), ("IN", "b"), ("GLOBAL", "c"), ("US", "d"), ("ID", "e"),
+                                              ("ID", "f"), ("CN", "g"), ("JP", "h"), ("IN", "i"), ("IN", "j")]]
+        out = export_json.cap_highlight_countries(items)
+        self.assertEqual([i["headline_ko"] for i in out], ["a", "b", "c", "d", "e", "f", "g", "h", "i"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -135,7 +135,9 @@ HIGHLIGHTS_COUNT = 10
 # 탑이슈 국가 쏠림 방지(2026-10-23: 10/23 Top10 9건 중 4건이 ID). 후보풀·최종 선택 모두 국가 상한,
 # 국가 하나에 귀속되지 않는 GLOBAL 공통 리스크(유가·AI 매도 등)는 최소 슬롯 보장.
 HIGHLIGHTS_POOL_PER_COUNTRY = 6   # LLM 후보풀(40건)에서 한 국가(GLOBAL 포함)가 차지할 최대 건수
-HIGHLIGHTS_PER_COUNTRY = 2        # 최종 탑이슈에서 한 국가가 차지할 최대 건수
+HIGHLIGHTS_PER_COUNTRY = 2        # 최종 탑이슈에서 한 국가가 차지할 최대 건수(1차 선택)
+HIGHLIGHTS_PER_COUNTRY_MAX = 3    # 빈 칸을 채울 때도 넘지 않는 국가당 상한(2026-12-21, 인도 4/10건 쏠림)
+HIGHLIGHTS_MIN_COUNT = 8          # 상한 때문에 모자라면 이 건수까지는 보여 준다(그 아래로만 상한 없이 채움)
 HIGHLIGHTS_MIN_GLOBAL = 2         # 최종 탑이슈에 GLOBAL 항목 최소 건수(후보가 있을 때)
 HIGHLIGHTS_MAX_GLOBAL = 3         # 최종 탑이슈에 GLOBAL 항목 최대 건수
 HIGHLIGHTS_EXTRA = 5              # 상한 적용 후 탈락분을 채우도록 LLM에 더 요청할 항목 수

@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import json
+from collections import Counter
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -29,6 +30,7 @@ METRICS = [
     ("top_repeat_pct", "홈 핵심 전일 반복%", True),
     ("top_flag_mismatch", "홈 핵심 국기 오표시(건)", True),
     ("top_nonpresence", "홈 핵심 미진출국(건)", True),
+    ("top_max_country", "홈 핵심 한 국가 최다(건)", True),
     ("uncurated_pct", "관리목록 밖 출처%", True),
     ("blocked_shown", "차단 출처 노출(건)", True),
     ("meta_cards", "메타 문장 카드(건)", True),
@@ -147,6 +149,8 @@ def compute(conn, snap: str, archive: Path | None = None) -> dict:
         "top_repeat_pct": _pct(repeats, len(highlights)) if prev_hl else None,
         "top_flag_mismatch": flag_bad,
         "top_nonpresence": nonpresence,
+        "top_max_country": max(Counter(c for h in highlights for c in (h.get("country_codes") or [])
+                                       if c != "GLOBAL").values(), default=0),
         "uncurated_pct": _pct(uncurated, len(links)),
         "blocked_shown": blocked,
         "meta_cards": sum(1 for a in _cards(countries, []) + hl_cards if has_meta(a)),
