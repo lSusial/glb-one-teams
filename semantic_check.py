@@ -22,11 +22,22 @@ _SYSTEM = (
     "한국의 대미 무역적자; rise vs fall; buy vs sell; hike vs cut), a wrong date, period or year, a wrong "
     "number or unit, a wrong country, company or institution, or a claim that is not in EN. "
     "Ignore style, word order, natural Korean phrasing, abbreviations and minor omissions. When in doubt, ok=true. "
-    "For a flagged pair, write fixed_ko: a corrected Korean version with the same length and style that keeps "
-    "every number and currency exactly as in EN. Output ONLY JSON: "
-    '{"results": [{"id": "<id>", "ok": true} or {"id": "<id>", "ok": false, "issue": "<short reason>", '
-    '"fixed_ko": "<corrected Korean>"}]} with one result per pair.'
+    "If after checking you find KO consistent with EN, the answer is ok=true — never return ok=false with an "
+    "issue that says there is no real error. "
+    "For a flagged pair, give error_type (one of: actor, direction, date, number, entity, unsupported) and write "
+    "fixed_ko: a corrected Korean version with the same length and style that keeps every number and currency "
+    "exactly as in EN. Output ONLY JSON: "
+    '{"results": [{"id": "<id>", "ok": true} or {"id": "<id>", "ok": false, "error_type": "<type>", '
+    '"issue": "<short reason>", "fixed_ko": "<corrected Korean>"}]} with one result per pair.'
 )
+
+# 오류 유형 없이 ok=false를 내거나, 고친 문장이 원문과 같으면 '문제없음'으로 본다 —
+# 12/21 첫 실행에서 3건 모두 "no real error"라고 쓰면서 ok=false, fixed_ko=원문 그대로였다.
+_ERROR_TYPES = {"actor", "direction", "date", "number", "entity", "unsupported"}
+
+
+def _same(a: str, b: str) -> bool:
+    return " ".join(a.split()) == " ".join(b.split())
 
 
 def _valid_fix(en: str, fixed: str) -> bool:
@@ -59,6 +70,12 @@ def check_pairs(provider, pairs: list[dict]) -> dict:
         if r.get("ok") is not False:
             continue
         fixed = str(r.get("fixed_ko") or "").strip()
+        if (str(r.get("error_type") or "").strip().lower() not in _ERROR_TYPES
+                or (fixed and _same(fixed, str(by_id[pid]["ko"])))):
+            log.info("의미 대조: 오류 유형 없음·수정안=원문 → 문제없음으로 처리(id=%s): %s",
+                     pid, str(r.get("issue") or "")[:120])
+            out[pid] = {"ok": True, "issue": "", "fixed": None}
+            continue
         out[pid] = {"ok": False, "issue": str(r.get("issue") or "")[:200],
                     "fixed": fixed if _valid_fix(by_id[pid]["en"], fixed) else None}
     return out

@@ -42,7 +42,7 @@ DEFICIT_EN = 'U.S. trade deficit with South Korea widened to $66 billion'
 
 class SemanticCheckTests(unittest.TestCase):
     def test_reversed_actor_is_flagged_and_valid_fix_kept(self):
-        p = FakeProvider({'results': [{'id': 'a', 'ok': False, 'issue': '주어 반전',
+        p = FakeProvider({'results': [{'id': 'a', 'ok': False, 'error_type': 'actor', 'issue': '주어 반전',
                                        'fixed_ko': '미국의 대한 무역적자 660억 달러로 확대'}]})
         res = semantic_check.check_pairs(p, [{'id': 'a', 'en': DEFICIT_EN,
                                               'ko': '한국의 대미 무역적자 660억 달러로 확대'}])
@@ -50,7 +50,7 @@ class SemanticCheckTests(unittest.TestCase):
         self.assertEqual(res['a']['fixed'], '미국의 대한 무역적자 660억 달러로 확대')
 
     def test_fix_that_changes_amount_is_rejected(self):
-        p = FakeProvider({'results': [{'id': 'a', 'ok': False, 'issue': '주어 반전',
+        p = FakeProvider({'results': [{'id': 'a', 'ok': False, 'error_type': 'actor', 'issue': '주어 반전',
                                        'fixed_ko': '미국의 대한 무역적자 6600억 달러로 확대'}]})
         res = semantic_check.check_pairs(p, [{'id': 'a', 'en': DEFICIT_EN, 'ko': '한국의 대미 무역적자'}])
         self.assertIsNone(res['a']['fixed'])
@@ -60,6 +60,19 @@ class SemanticCheckTests(unittest.TestCase):
         self.assertEqual(semantic_check.check_pairs(FakeProvider(fail=True), pairs), {})
         self.assertEqual(semantic_check.check_pairs(
             FakeProvider({'results': [{'id': 'zz', 'ok': False, 'fixed_ko': 'q'}]}), pairs), {})
+
+    def test_flag_without_error_type_or_with_unchanged_fix_counts_as_ok(self):
+        # 12/21 첫 실행: "no real error"라고 쓰면서 ok=false, fixed_ko=원문 그대로 3건
+        ko = '한국의 대미 무역적자 확대'
+        p = FakeProvider({'results': [
+            {'id': 'a', 'ok': False, 'error_type': 'actor', 'issue': 'consistent, no real error',
+             'fixed_ko': ' 한국의 대미  무역적자 확대'},
+            {'id': 'b', 'ok': False, 'issue': 'KO is consistent', 'fixed_ko': '다른 문장'},
+        ]})
+        res = semantic_check.check_pairs(p, [{'id': 'a', 'en': DEFICIT_EN, 'ko': ko},
+                                             {'id': 'b', 'en': DEFICIT_EN, 'ko': ko}])
+        self.assertTrue(res['a']['ok'])
+        self.assertTrue(res['b']['ok'])
 
     def test_empty_pairs_make_no_call(self):
         p = FakeProvider({'results': []})
@@ -85,9 +98,9 @@ class HighlightVerifyTests(unittest.TestCase):
 
     def test_headline_and_source_fields_are_fixed(self):
         p = FakeProvider({'results': [
-            {'id': 'h0', 'ok': False, 'issue': '주어 반전', 'fixed_ko': '미국의 대한 무역적자 확대'},
+            {'id': 'h0', 'ok': False, 'error_type': 'actor', 'issue': '주어 반전', 'fixed_ko': '미국의 대한 무역적자 확대'},
             {'id': 'h1', 'ok': True},
-            {'id': 's1', 'ok': False, 'issue': '주어 반전',
+            {'id': 's1', 'ok': False, 'error_type': 'actor', 'issue': '주어 반전',
              'fixed_ko': '미국의 대한 무역적자가 660억 달러로 늘었다.'},
         ]})
         kept = briefing._verify_highlights_ko(self.db, p, self.items)
@@ -97,7 +110,7 @@ class HighlightVerifyTests(unittest.TestCase):
         self.assertIn('[s1]', p.users[0])   # 근거 기사 카드 요약도 대조 대상
 
     def test_wrong_headline_without_valid_fix_is_dropped(self):
-        p = FakeProvider({'results': [{'id': 'h0', 'ok': False, 'issue': '주어 반전', 'fixed_ko': ''}]})
+        p = FakeProvider({'results': [{'id': 'h0', 'ok': False, 'error_type': 'actor', 'issue': '주어 반전', 'fixed_ko': ''}]})
         kept = briefing._verify_highlights_ko(self.db, p, self.items)
         self.assertEqual([k['headline_en'] for k in kept], ['BOJ raises rates'])
 
@@ -117,7 +130,7 @@ class BriefingVerifyTests(unittest.TestCase):
                    "'The BOJ raised rates on Dec. 18.', '추가 인상 전망', 'More hikes seen', 'test:model')", (today,))
         db.execute("INSERT INTO country_briefings(cc, briefing_date, briefing_type, summary, summary_en, model) "
                    "VALUES('LA', ?, 'daily', '기사 부족', 'Not enough news', 'rules:insufficient-evidence')", (today,))
-        p = FakeProvider({'results': [{'id': 's:JP', 'ok': False, 'issue': '날짜 오류',
+        p = FakeProvider({'results': [{'id': 's:JP', 'ok': False, 'error_type': 'date', 'issue': '날짜 오류',
                                        'fixed_ko': '일본은행이 12월 18일 금리를 인상했다.'}]})
         out = briefing.verify_briefing_ko(db, p, today, 'daily')
         self.assertEqual(out, {'fixed': 1, 'unfixed': 0})
