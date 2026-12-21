@@ -28,7 +28,7 @@ HISTORY = config.DATA_DIR / "quality" / "kpi_history.json"
 METRICS = [
     ("active_body_pct", "ACTIVE 본문 확보%", False),
     ("card_body_pct", "국가탭 본문 있는 카드%", False),
-    ("top_repeat_pct", "홈 핵심 전일 반복%", True),
+    ("top_repeat_pct", "홈 핵심 3일 내 반복%", True),
     ("top_flag_mismatch", "홈 핵심 국기 오표시(건)", True),
     ("top_nonpresence", "홈 핵심 미진출국(건)", True),
     ("top_max_country", "홈 핵심 한 국가 최다(건)", True),
@@ -82,7 +82,6 @@ def compute(conn, snap: str, archive: Path | None = None) -> dict:
     prev_dates = sorted(x.name for x in archive.iterdir() if x.is_dir() and x.name < snap)
     prev = archive / prev_dates[-1] if prev_dates else None
     prev_countries = _load(prev, "countries") if prev else {}
-    prev_pulse = _load(prev, "pulse") if prev else {}
 
     tab_cards = [a for c in countries.get("countries", []) for a in c.get("articles", [])]
     highlights = pulse.get("daily_highlights") or []
@@ -127,7 +126,10 @@ def compute(conn, snap: str, archive: Path | None = None) -> dict:
         blocked += len(known - allowed)
 
     # 홈 핵심
-    prev_hl = prev_pulse.get("daily_highlights") or []
+    # 최근 HIGHLIGHTS_REPEAT_DAYS일과 비교 — 어제만 보면 하루 건너 재노출(12/22 BOJ 인상)이 0%로 잡힌다
+    prev_hl = [h for n in range(1, config.HIGHLIGHTS_REPEAT_DAYS + 1)
+               for h in _load(archive / (date.fromisoformat(snap) - timedelta(days=n)).isoformat(), "pulse")
+               .get("daily_highlights") or []]
     prev_ids = {a for h in prev_hl for a in (h.get("source_article_ids") or [])}
     prev_tok = [llm_dedup._tokens(h.get("headline_en")) for h in prev_hl]
     repeats = sum(1 for h in highlights

@@ -1,6 +1,8 @@
 """번역에서 사라지는 수치 기준과 한국어의 가나 혼입 검사. 외부 호출 없음."""
 import re
 
+import numeric_guard
+
 KANA_RE = re.compile(r'[\u3040-\u30ff]')
 # 한국어 기사체의 한 글자 약칭(美·中·英·前·向 등)만 허용하고, 그 밖의 한자는 번역 누락으로 본다
 # ('인력资源사회보장부', '证券거래소', '融資平台' — 2026-12 파일럿 피드백).
@@ -182,6 +184,31 @@ def strip_meta_sentences(text: str) -> str:
     return re.sub(r'\n+(?=\n\n)', '', out).strip()
 
 
+_NUM_WORDS = {w: str(i) for i, w in enumerate(
+    'one two three four five six seven eight nine ten'.split(), 1)}
+_NUM_WORD_KO = re.compile(r'(?<![A-Za-z])(' + '|'.join(_NUM_WORDS) + r')\s?(?=개월|개|년|명|곳|건|주(?:간|일)?\s|차례|배|가지|일(?:간)?\s)', re.I)
+
+
+def fix_number_words(text: str) -> str:
+    """'two개월' → '2개월' — 금액 표기 보존 지시를 따르다 영어 수사를 그대로 둔 번역(12/22 VN 브리핑)."""
+    return _NUM_WORD_KO.sub(lambda m: _NUM_WORDS[m[1].lower()], text or '')
+
+
+_HANGUL_RE = re.compile(r'[가-힣]')
+
+
+def localize_korean(node):
+    """export payload의 한국어 문자열에서 영어식 금액·수사를 한국어 표기로 바꾼 사본을 돌려준다.
+    한글이 없는 문자열(영어 제목 등)과 *_en 필드는 그대로 둔다."""
+    if isinstance(node, dict):
+        return {k: v if k.endswith('_en') else localize_korean(v) for k, v in node.items()}
+    if isinstance(node, list):
+        return [localize_korean(x) for x in node]
+    if isinstance(node, str) and _HANGUL_RE.search(node):
+        return fix_number_words(numeric_guard.amounts_to_korean(node))
+    return node
+
+
 def clean_meta_in_payload(node) -> None:
     """export payload의 기사 카드(q/q_en/expanded_summary/_en)에서 메타 문장을 제자리 제거.
     - 카드 요약(q)은 전부 지워지면 원문 유지(빈 카드 방지).
@@ -225,6 +252,26 @@ def source_body_len(title: str | None, summary: str | None, full_text_len: int |
             s = s.replace(piece, ' ')
     s = re.sub(r'\s+', ' ', s).strip()
     return max(int(full_text_len or 0), len(s))
+
+
+def padded_translation(en: str | None, ko: str | None) -> bool:
+    """영문 기준본은 한 문장인데 한국어가 두 문장 이상 — 번역 단계가 배경·전망을 지어 붙인 경우.
+
+    12/22 점검: 한 문장 영문 182건 전부가 해당("…전망이다", "…확인되지 않았다" 등 원문에 없는 문장)."""
+    def count(t):
+        return sum(len(_sentences(p.strip())) for p in (t or '').split('\n') if p.strip())
+    return count(en) == 1 and count(ko) > 1
+
+
+_REV_WORDS = re.compile(r'(?<![a-z])(?:eht|dna|fo|ot|ni|taht|htiw|rof)(?![a-z])', re.I)
+_FWD_WORDS = re.compile(r'(?<![a-z])(?:the|and|of|that|with|for)(?![a-z])', re.I)
+
+
+def drop_reversed_lines(text: str | None) -> str:
+    """글자 순서가 뒤집힌 문단을 뺀다. 방콕포스트는 첫 문단 뒤를 거꾸로 적어 보내 랭커에 읽을 수 없는 글이
+    들어갔다(11/20~12/22 29건, article_id=510351은 매일 채점 실패). 되돌려 읽지 않고 없는 본문으로 친다."""
+    return '\n'.join(l for l in (text or '').split('\n')
+                     if not (len(_REV_WORDS.findall(l)) >= 2 and not _FWD_WORDS.search(l)))
 
 
 def first_sentence(text: str | None) -> str:

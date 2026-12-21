@@ -141,6 +141,7 @@ HIGHLIGHTS_MIN_COUNT = 8          # 상한 때문에 모자라면 이 건수까�
 HIGHLIGHTS_MIN_GLOBAL = 2         # 최종 탑이슈에 GLOBAL 항목 최소 건수(후보가 있을 때)
 HIGHLIGHTS_MAX_GLOBAL = 3         # 최종 탑이슈에 GLOBAL 항목 최대 건수
 HIGHLIGHTS_EXTRA = 5              # 상한 적용 후 탈락분을 채우도록 LLM에 더 요청할 항목 수
+HIGHLIGHTS_REPEAT_DAYS = 3        # 홈 핵심 반복 검사 기간(일) — 어제만 보면 하루 건너 재노출(12/22 BOJ 인상)
 HIGHLIGHTS_REPEAT_OVERLAP = 0.6   # 어제·오늘 다른 항목과 헤드라인 토큰 겹침이 이 이상이면 같은 내용으로 보고 뺀다(2026-12-21)
 # 제목을 뺀 본문(전문 또는 RSS 요약)이 이 길이(자) 미만이고 같은 사건의 다른 매체 기사도 그렇다면
 # '제목만 있는 기사' — 화면엔 긴 요약 없이 카드 요약 첫 문장만, 홈 Top Issues 후보에서는 제외(2026-12-21).

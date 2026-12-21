@@ -1256,6 +1256,7 @@ def export_countries(conn, active_only: bool = True, days: int = 1, write: bool 
         return payload
     _apply_thin_source_policy(conn, payload)      # 제목만 있는 기사: 긴 요약 비노출·카드 요약 첫 문장(2026-12-21)
     text_quality.clean_meta_in_payload(payload)   # 요약 속 "원문은 제목만…" 메타 문장 제거(2026-12-21)
+    payload = text_quality.localize_korean(payload)   # '$41 bn' → '410억 달러' 환산은 여기서 코드가 한다
     _write_json("countries", payload)
     path = config.EXPORT_DIR / "countries.json"
 
@@ -1718,6 +1719,7 @@ def export_pulse(conn, days: int | None = None) -> dict:
     }
     _apply_thin_source_policy(conn, payload)      # 제목만 있는 기사: 긴 요약 비노출·카드 요약 첫 문장(2026-12-21)
     text_quality.clean_meta_in_payload(payload)   # 요약 속 "원문은 제목만…" 메타 문장 제거(2026-12-21)
+    payload = text_quality.localize_korean(payload)   # '$41 bn' → '410억 달러' 환산은 여기서 코드가 한다
     _write_json("pulse", payload)
 
     _inject_html(_PULSE_TEMPLATE, "pulse-data", "brief", payload)
@@ -1815,6 +1817,7 @@ def export_weekly(conn) -> dict:
         "snapshot_date": _snapshot_date(conn),
         "countries": _weekly_briefs(conn),
     }
+    payload = text_quality.localize_korean(payload)   # '$41 bn' → '410억 달러' 환산은 여기서 코드가 한다
     _write_json("weekly", payload)
     _inject_html(_WEEKLY_TEMPLATE, "weekly-data", "weekly", payload)
     log.info("weekly.json 작성 — 국가=%d", len(payload["countries"]))
@@ -1952,6 +1955,7 @@ def export_topics(conn, days: int | None = None) -> dict:
     }
     _apply_thin_source_policy(conn, payload)      # 제목만 있는 기사: 긴 요약 비노출·카드 요약 첫 문장(2026-12-21)
     text_quality.clean_meta_in_payload(payload)   # 요약 속 "원문은 제목만…" 메타 문장 제거(2026-12-21)
+    payload = text_quality.localize_korean(payload)   # '$41 bn' → '410억 달러' 환산은 여기서 코드가 한다
     _write_json("topics", payload)
     _inject_html(_TOPICS_TEMPLATE, "topics-data", "topics", payload)
     log.info("topics.json 작성 — 카테고리=%d", len(cats))

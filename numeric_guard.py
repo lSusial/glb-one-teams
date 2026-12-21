@@ -27,7 +27,7 @@ PRESERVE_MONEY_PROMPT = (
 )
 
 _UNITS = {"": 1, "m": 1e6, "million": 1e6, "bn": 1e9, "bil": 1e9, "bln": 1e9,
-          "billion": 1e9, "trillion": 1e12, "quadrillion": 1e15}
+          "b": 1e9, "billion": 1e9, "trillion": 1e12, "quadrillion": 1e15}
 _KO_UNITS = {"경": 1e16, "조": 1e12, "억": 1e8, "천만": 1e7, "백만": 1e6, "만": 1e4}
 # 숫자는 반드시 숫자로 시작·끝나야 한다("US$, " 같은 문장부호만 잡혀 float 변환이 터지는 것 방지).
 # 뒤 lookahead는 되추적으로 숫자 일부만 잡는 것을 막는다("$186.5억"이 186으로 읽히던 문제).
@@ -125,7 +125,7 @@ def usd_values(text: str) -> list[float]:
     # 단위 없이 $1로만 읽혀 10억 달러와 비교돼 오탐난 사례로 발견.
     # "USD 5-year sukuk"(5년물)처럼 기간이 붙은 숫자는 금액이 아니다(2026-10-21 아라다 수쿠크 오탐)
     for m in re.finditer(rf"(?:\bUS\$|(?<![A-Za-z])\$|\bUSD)\s*({_NUM})(?![-\s]*(?:years?|yr|months?|days?|weeks?)\b)"
-                         rf"(?:\s*-?\s*(trillion|billion|million|bln|bil|bn|m)(?![A-Za-z])|\b|"
+                         rf"(?:\s*-?\s*(trillion|billion|million|bln|bil|bn|b|m)(?![A-Za-z])|\b|"
                          r"(?=(?:을|를|은|는|이|가|에|의|로|와|과|도|부터|까지|에서|보다)(?![가-힣])))",
                          text, re.I):
         values.append(_to_float(m.group(1)) * _UNITS[(m.group(2) or "").lower()])
@@ -137,6 +137,9 @@ def usd_values(text: str) -> list[float]:
         values.append(_ko_total(m))
     for m in re.finditer(rf"\$\s*({_NUM})\s*(조|억)", text):
         values.append(_to_float(m.group(1)) * _KO_UNITS[m.group(2)])
+    # 제목체 '달러 432억 매입'(원문 $4.32 billion, 12/20 BD) — 통화가 앞에 오고 뒤에 다른 통화가 없을 때
+    for m in re.finditer(rf"(?<!홍콩)(?<!싱가포르)달러\s{_KO_AMOUNT}(?!\s*(?:{_KO_CURRENCY_WORDS}|{_KO_COUNTERS}))", text):
+        values.append(_ko_total(m))
     return values
 
 
@@ -171,8 +174,10 @@ def inr_values(text: str) -> list[float]:
 
 
 # 거점 통화(2026-10-07 HK 브리핑 'HK$500 billion → 500억 홍콩달러' 10배 오류로 확대).
-# 코드: (영문 앞 표기, 영문 뒤 표기, 한국어 표기). 원화(원)는 환산값이라 대조하지 않는다.
+# 코드: (영문 앞 표기, 영문 뒤 표기, 한국어 표기).
 _FX = {
+    # 12/22 '238 million won → 2380억원'(1,000배). 양쪽 다 원화일 때만 값이 비교된다.
+    "KRW": (r"₩|\bKRW|\bW(?=\d)", r"won", r"원(?!유|자재|자력|년|전|금|료|화|칙|인|장|내|산지|천|격|고|문|본)"),
     "HKD": (r"HK\$|\bHKD", r"Hong Kong dollars?", r"홍콩\s?달러"),
     "SGD": (r"(?<![A-Za-z])S\$|\bSGD", r"Singapore dollars?", r"싱가포르\s?달러"),
     "CNY": (r"\bRMB|\bCNY", r"yuan|renminbi", r"위안"),
@@ -242,6 +247,88 @@ def fx_values(text: str, *, include_quotes: bool = True) -> dict[str, list[float
     return out
 
 
+# 한국어 표시용 금액 환산 — (앞 표기, 뒤 표기, 한국어 통화명). 긴 표기를 먼저 둔다(HK$ → $).
+_KO_CUR = (
+    (r"US\$|\bUSD", r"US dollars?|USD|dollars?", "달러"), (r"HK\$|\bHKD", r"Hong Kong dollars?|HKD", "홍콩달러"),
+    (r"(?<![A-Za-z])S\$|\bSGD", r"Singapore dollars?|SGD", "싱가포르달러"),
+    (r"(?<![A-Za-z])C\$|\bCAD", r"Canadian dollars?|CAD", "캐나다달러"),
+    (r"(?<![A-Za-z])A\$|\bAUD", r"Australian dollars?|AUD", "호주달러"),
+    (r"(?<![A-Za-z$])\$", None, "달러"),
+    (r"₩|\bKRW|\bW(?=\d)", r"won|KRW", "원"), (r"₹|\bRs\.?|\bINR", r"Indian rupees?|INR", "루피"),
+    (r"\bRp\.?|\bIDR", r"rupiah|IDR", "루피아"), (r"\bRMB|\bCNY", r"yuan|renminbi|RMB|CNY", "위안"),
+    (r"\bJPY", r"yen|JPY", "엔"), (r"\bVND", r"Vietnamese dong|dong|VND", "동"), (r"฿|\bTHB", r"baht|THB", "바트"),
+    (r"£|\bGBP", r"pounds?|GBP", "파운드"), (r"€|\bEUR", r"euros?|EUR", "유로"),
+    (r"\bRM|\bMYR", r"ringgit|MYR", "링깃"), (r"৳|\bBDT|\bTk\.?", r"taka|BDT", "타카"),
+)
+_KO_CUR_UNIT = r"(lakh crore|quadrillion|trillion|billion|million|crore|lakh|bln|bn|mn|tn|cr|b|m)"
+_KO_CUR_RES = [
+    (re.compile(rf"(?:{pre})\s*({_NUM})\s*-?\s*{_KO_CUR_UNIT}(?![A-Za-z])"
+                + (rf"|(?<![\w.,$€£₹₩¥])({_NUM})[\s-]*{_KO_CUR_UNIT}[\s-]+(?:{post}|{name}(?!아))(?![A-Za-z])" if post else ""), re.I), name)
+    for pre, post, name in _KO_CUR]
+_KO_CUR_RANGE = re.compile(
+    rf"({'|'.join(pre for pre, _, _ in _KO_CUR)})?\s*({_NUM})\s*[-–~]\s*(?:(?:{'|'.join(pre for pre, _, _ in _KO_CUR)})\s*)?"
+    rf"({_NUM})\s*{_KO_CUR_UNIT}(?![A-Za-z])((?:\s+(?:{'|'.join(post for _, post, _ in _KO_CUR if post)})(?![A-Za-z]))?)", re.I)
+
+
+def _ko_scale(value: float) -> str | None:
+    """238000000 → '2억 3,800만'. 만 미만이 남으면(반올림해야 하면) None — 어림값을 지어내지 않는다."""
+    n = round(value)
+    if n < 10_000 or abs(value - n) > 1e-6 * value or n % 10_000 or n >= 10**20:
+        return None
+    parts = []
+    for name, size in (("경", 10**16), ("조", 10**12), ("억", 10**8), ("만", 10**4)):
+        q, n = divmod(n, size)
+        if q:
+            parts.append(f"{q:,}{name}")
+    return " ".join(parts)
+
+
+def amounts_to_korean(text: str) -> str:
+    """영어식 금액을 한국어 표기로 바꾼다 — '238 million won' → '2억 3,800만 원', '$41 bn' → '410억 달러'.
+
+    영어는 세 자리(million·billion), 한국어는 네 자리(만·억)로 끊어 환산을 LLM에 맡기면 가끔 틀린다
+    (12/22 신한은행 베트남 238 million won → '2380억원'). LLM은 원문 표기를 그대로 옮기고 환산은 여기서만 한다.
+    만 단위로 떨어지지 않거나 환산 뒤 다시 읽은 값이 원래 값과 다르면 원래 표기를 둔다."""
+    if not text:
+        return text or ""
+
+    def spread(m):   # '$623–625 billion' → '$623 billion~$625 billion'
+        pre, lo, hi, unit, post = m[1] or "", m[2], m[3], m[4], m[5] or ""
+        return m[0] if not (pre or post) else f"{pre}{lo} {unit}{post}~{pre}{hi} {unit}{post}"
+
+    out = _KO_CUR_RANGE.sub(spread, text)
+    for rx, name in _KO_CUR_RES:
+        def sub(m, name=name):
+            if re.search(r"\d\s+to\s+$", m.string[:m.start()]):
+                return m[0]   # '5 to 8 billion won' — 앞 숫자의 단위가 불분명
+            g = [x for x in m.groups() if x]
+            ko = _ko_scale(_to_float(g[0]) * _EN_UNITS[re.sub(r"\s+", " ", g[1].lower())])
+            return f"{ko} {name}" if ko else m[0]
+        out = rx.sub(sub, out)
+    if out == text:
+        return text
+    out = _KO_JOSA_RE.sub(_fix_josa, out)
+    return out if _same_amounts(text, out) else text
+
+
+# 통화명이 바뀌면 조사도 맞춘다('$631 billion으로' → '6,310억 달러로'). 받침 있는 통화: 원·엔·위안·동·링깃
+_KO_JOSA_RE = re.compile(r"(?<=[만억조경] )((?:홍콩|싱가포르|캐나다|호주)?달러|루피아|루피|파운드|유로|바트|타카|원|엔|위안|동|링깃)"
+                         r"(\([^()]*\))?(으로|로|은|는|이|가|을|를|과|와|이었)(?=[\s,.)…·]|부터|써|$|(?<=이었)[가-힣])")
+_JOSA = {"으로": ("으로", "로"), "로": ("으로", "로"), "은": ("은", "는"), "는": ("은", "는"), "이": ("이", "가"),
+         "가": ("이", "가"), "을": ("을", "를"), "를": ("을", "를"), "과": ("과", "와"), "와": ("과", "와"),
+         "이었": ("이었", "였")}
+
+
+def _fix_josa(m) -> str:
+    return m[1] + (m[2] or "") + _JOSA[m[3]][0 if m[1] in ("원", "엔", "위안", "동", "링깃") else 1]
+
+
+def _same_amounts(before: str, after: str) -> bool:
+    """환산 전후를 각각 다시 읽어 통화별 금액이 같은지(검사기가 못 읽던 표기를 새로 읽게 되는 것은 허용)."""
+    a, b = amount_values(before), amount_values(after)
+    return all(b.get(c) and not _mismatch(vals, b[c]) and not _mismatch(b[c], vals) for c, vals in a.items())
+
+
 def _mismatch(src: list[float], out: list[float]) -> bool:
     if not src or not out:
         return False
@@ -258,7 +345,7 @@ def usd_mismatch(source_text: str, output_text: str) -> bool:
 # 통화별 대조에서 빠지므로 원문의 모든 통화 금액과 값만 비교한다. 단위·조사·법 조항은 금액이 아니다.
 _KO_CURRENCY_WORDS = (r"홍콩\s?달러|싱가포르\s?달러|달러|루피아|루피|위안|엔|동|바트|파운드|유로|페소|링깃|타카"
                       r"|짯|킵|리엘|원|USD|US\$|\$|Rp|[A-Z]{3}\b")
-_KO_COUNTERS = r"명|건|주|개|대|톤|배럴|가구|회|표|채|장|병|마리|배|평|곳|가지|년|달|일|시간|위|번|%|퍼센트|bp|bbl"
+_KO_COUNTERS = r"명|건|주|개|대(?!출|금)|톤|배럴|가구|회|표|채|장|병|마리|배|평|곳|가지|년|달|일|시간|위|번|%|퍼센트|bp|bbl"
 
 
 def bare_ko_amounts(text: str) -> list[float]:
@@ -299,6 +386,8 @@ def amount_mismatch(source_text: str, output_text: str) -> bool:
             or _bare_ko_mismatch(source_text, output_text)):
         return True
     src, out = fx_values(source_text), fx_values(output_text)
+    if out.get("KRW") and not src.get("KRW") and amount_values(source_text):
+        return True   # 원문에 원화가 없는데 한국어에만 '1조원' — 금지한 환산값(12/21 MSEDCL, 12/18 폴란드 과태료)
     return any(_mismatch(src.get(code, []), vals) for code, vals in out.items())
 
 

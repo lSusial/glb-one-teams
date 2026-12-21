@@ -585,13 +585,17 @@ def _validate_highlight_sources(items: list, rows, limit: int) -> list[dict]:
 
 
 def _previous_highlights(conn, tdate: str) -> list:
-    """tdate 직전 날짜의 홈 핵심 항목(없으면 빈 목록)."""
-    row = conn.execute("SELECT items FROM daily_highlights WHERE date < ? ORDER BY date DESC LIMIT 1",
-                       (tdate,)).fetchone()
-    try:
-        return json.loads(row["items"]) or [] if row else []
-    except (TypeError, ValueError):
-        return []
+    """tdate 직전 HIGHLIGHTS_REPEAT_DAYS일의 홈 핵심 항목, 최근 날짜부터(없으면 빈 목록).
+
+    어제만 보면 하루 건너 다시 나온다 — BOJ 인상이 12/19·20에 나가고 21일 빠졌다가 22일 홈에 또 노출."""
+    out = []
+    for row in conn.execute("SELECT items FROM daily_highlights WHERE date < ? AND date >= date(?, ?) ORDER BY date DESC",
+                            (tdate, tdate, f"-{int(config.HIGHLIGHTS_REPEAT_DAYS)} days")):
+        try:
+            out += json.loads(row["items"]) or []
+        except (TypeError, ValueError):
+            continue
+    return out
 
 
 def _uncurated_publisher(r, curated: set) -> bool:
@@ -603,7 +607,7 @@ def _uncurated_publisher(r, curated: set) -> bool:
 
 
 def _drop_repeats(items: list, prev: list) -> list:
-    """어제 핵심과 사실상 같은 헤드라인, 오늘 목록 안에서 근거 기사·헤드라인이 겹치는 항목을 뺀다.
+    """최근 며칠(prev) 핵심과 사실상 같은 헤드라인, 오늘 목록 안에서 근거 기사·헤드라인이 겹치는 항목을 뺀다.
 
     2026-12-15~21 홈 핵심의 30%(21/69)가 전날 반복(BOJ 인상 사흘 연속), 같은 날 같은 사건이 여러 칸
     (12/19 이란 유조선 3칸). 전날 근거 기사는 후보에서 이미 빠지므로 여기서는 다른 기사로 같은
@@ -615,7 +619,7 @@ def _drop_repeats(items: list, prev: list) -> list:
         tok = llm_dedup._tokens(it.get("headline_en"))
         ids = set(it.get("source_article_ids") or [])
         if any(llm_dedup.overlap(tok, p) >= th for p in prev_tok):
-            log.info("글로벌 핵심 전일 반복 — 제외: %s", (it.get("headline_ko") or "")[:60])
+            log.info("글로벌 핵심 최근 반복 — 제외: %s", (it.get("headline_ko") or "")[:60])
             continue
         if ids & kept_ids or any(llm_dedup.overlap(tok, k) >= th for k in kept_tok):
             log.info("글로벌 핵심 같은 사건 중복 — 제외: %s", (it.get("headline_ko") or "")[:60])
@@ -631,11 +635,15 @@ _SYSTEM_SAME_EVENT = (
     "the same underlying action or incident — e.g. one sanctions announcement that names firms in several "
     "countries, one central-bank decision and the market reaction to it, one attack reported by different "
     "outlets. Decisions by different institutions, or separate incidents, are NOT the same event. "
-    'Output ONLY JSON: {"same_event_groups": [[1, 5]]} using the item numbers, or {"same_event_groups": []}.'
+    "If a PREVIOUS list is given (headlines already shown in the last few days), also list in repeats the numbered "
+    "items that report the same event as a PREVIOUS headline with no new decision, figure or stage — e.g. 'agree to "
+    "18% tariff cap' then 'finalize deal with 18% tariff' is a repeat; 'fraud reported' then 'shares fall 6%, police "
+    "trace 1,113 transactions' is not. When in doubt, do not list it. "
+    'Output ONLY JSON: {"same_event_groups": [[1, 5]], "repeats": [3]} using the item numbers; use [] when none.'
 )
 
 
-def _merge_same_events(provider, items: list, rows) -> list:
+def _merge_same_events(provider, items: list, rows, prev: list = ()) -> list:
     """같은 사건이 다른 표현으로 여러 칸을 차지하면 중요도가 앞선 1건만 남긴다(LLM 1콜, 실패 시 그대로).
 
     헤드라인 단어 겹침으로는 못 잡는다 — 12/21 '미국, 이란산 석유 거래 인도 기업 제재'와
@@ -648,6 +656,8 @@ def _merge_same_events(provider, items: list, rows) -> list:
         src = by_id.get(int((it.get("source_article_ids") or [0])[0]))
         summary = ((src["summary_en"] if src is not None else "") or "")[:200]
         lines.append(f"{i}. {it.get('headline_en') or it.get('headline_ko') or ''} :: {summary}")
+    if prev:
+        lines += ["", "PREVIOUS:"] + [f"- {p.get('headline_en') or p.get('headline_ko') or ''}" for p in prev]
     try:
         data = provider.complete_json(_SYSTEM_SAME_EVENT, "\n".join(lines), max_tokens=400) or {}
     except Exception as e:  # noqa: BLE001 — 검증 실패는 생성 결과를 막지 않는다
@@ -660,9 +670,16 @@ def _merge_same_events(provider, items: list, rows) -> list:
         nums = sorted({int(x) for x in group if isinstance(x, (int, str)) and str(x).isdigit()
                        and 1 <= int(x) <= len(items)})
         drop.update(nums[1:])
+    if prev:
+        reps = {int(x) for x in data.get("repeats") or [] if isinstance(x, (int, str)) and str(x).isdigit()
+                and 1 <= int(x) <= len(items)}
+        for n in sorted(reps - drop):
+            log.info("글로벌 핵심 최근 반복(검증) — 제외: %s", (items[n - 1].get("headline_ko") or "")[:60])
+        items = [it if i not in reps else None for i, it in enumerate(items, 1)]
+        drop -= reps
     for n in sorted(drop):
         log.info("글로벌 핵심 같은 사건(검증) — 제외: %s", (items[n - 1].get("headline_ko") or "")[:60])
-    return [it for i, it in enumerate(items, 1) if i not in drop]
+    return [it for i, it in enumerate(items, 1) if it is not None and i not in drop]
 
 
 def _verify_highlights_ko(conn, provider, items: list) -> list:
@@ -680,7 +697,11 @@ def _verify_highlights_ko(conn, provider, items: list) -> list:
         sel = ", ".join(sorted({c for v in col.values() for c in v}))
         rows = conn.execute(f"SELECT article_id, {sel} FROM articles_raw WHERE article_id IN "
                             f"({','.join('?' * len(ids))})", ids).fetchall()
-    pairs = [{"id": f"h{i}", "en": it.get("headline_en"), "ko": it.get("headline_ko")} for i, it in enumerate(items)]
+    summary_en = {r["article_id"]: r["summary_en"] or "" for r in rows} if "s" in col else {}
+    pairs = [{"id": f"h{i}", "en": it.get("headline_en"), "ko": it.get("headline_ko"),
+              "src": " / ".join(summary_en.get(int(a), "")[:700] for a in (it.get("source_article_ids") or [])
+                                if str(a).isdigit()).strip(" /")}
+             for i, it in enumerate(items)]
     pairs += [{"id": f"{k}{r['article_id']}", "en": r[en], "ko": r[ko]}
               for r in rows for k, (ko, en) in col.items()]
     res = semantic_check.check_pairs(provider, pairs)
@@ -696,8 +717,12 @@ def _verify_highlights_ko(conn, provider, items: list) -> list:
                 continue
             log.warning("글로벌 핵심 한국어 의미 오류 수정: %s → %s | %s",
                         (it.get("headline_ko") or "")[:60], r["fixed"][:60], r["issue"])
-            it = dict(it, headline_ko=r["fixed"])
+            it = dict(it, headline_ko=r["fixed"], headline_en=r.get("fixed_en") or it.get("headline_en"))
             fixed += 1
+        if numeric_guard.amount_mismatch(it.get("headline_en") or "", it.get("headline_ko") or ""):
+            unfixed += 1
+            log.warning("글로벌 핵심 영·한 금액 불일치 — 제외: %s | %s", it.get("headline_ko"), it.get("headline_en"))
+            continue
         kept.append(it)
     for pid, r in res.items():
         if pid[0] not in col or r["ok"]:
@@ -865,7 +890,7 @@ def generate_daily_highlights(
     )
     user = f"KB 거점 네트워크: {kb_network.all_context()}\n\n오늘의 상위 기사:\n{bullets}"
     if prev:
-        user += ("\n\n어제 홈 핵심 — 같은 사건은 새 결정·새 수치 같은 실질적 진전이 있을 때만 다시 넣고, "
+        user += (f"\n\n최근 {config.HIGHLIGHTS_REPEAT_DAYS}일 홈 핵심 — 같은 사건은 새 결정·새 수치 같은 실질적 진전이 있을 때만 다시 넣고, "
                  "그때는 헤드라인에 그 새 진전을 쓸 것. 같은 사건의 후속·반응 기사는 한 항목으로 합칠 것:\n"
                  + "\n".join(f"- {p.get('headline_en') or p.get('headline_ko') or ''}" for p in prev))
 
@@ -880,7 +905,7 @@ def generate_daily_highlights(
         data = provider.complete_json(_system_highlights(asked), user, max_tokens=8000)
     items = _validate_highlight_sources(data.get("highlights") or [], rows, asked)
     items = _drop_repeats(items, prev)
-    items = _merge_same_events(provider, items, rows)
+    items = _merge_same_events(provider, items, rows, prev)
     items = _select_highlights(items, count, config.HIGHLIGHTS_PER_COUNTRY,
                                config.HIGHLIGHTS_MIN_GLOBAL, config.HIGHLIGHTS_MAX_GLOBAL)
     items = _verify_highlights_ko(conn, provider, items)

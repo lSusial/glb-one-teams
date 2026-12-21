@@ -28,6 +28,7 @@ import requests
 
 import config
 import db
+import text_quality
 
 log = logging.getLogger("fulltext")
 
@@ -99,7 +100,7 @@ def _extract(url: str) -> tuple[str | None, str | None]:
         if response.status_code != 200:
             return None, f"http_{response.status_code}"
         text = trafilatura.extract(response.content, include_comments=False, include_tables=False)
-        text = (text or "").strip()
+        text = text_quality.drop_reversed_lines(text).strip()
         return (text, None) if text else (None, "empty_body")
     except requests.Timeout:
         return None, "timeout"
@@ -143,10 +144,35 @@ def _dead_hosts(conn) -> set[str]:
     return {h for h, n in tries.items() if n >= config.FULLTEXT_DEAD_HOST_MIN_TRIES and not oks[h]}
 
 
+def _dead_publisher_ids(conn, article_ids: list[int]) -> set[int]:
+    """_dead_hosts와 같은 기준을 발행사명에 적용 — Google News 링크는 해소해야 호스트를 알 수 있어, 로이터·블룸버그
+    기사에 하루 해소 한도(약 400건에서 429)를 쓰고 나서야 버렸다(12/22 신규 keep 816건 중 약 20%)."""
+    if not article_ids or "publisher_name" not in db.table_columns(conn):
+        return set()
+    tries, oks = Counter(), Counter()
+    for pub, status in conn.execute(
+        "SELECT publisher_name, fulltext_status FROM articles_raw "
+        "WHERE COALESCE(publisher_name, '') != '' AND fulltext_status IN ('ok', 'extract_failed') "
+        "AND COALESCE(fulltext_failure_reason, '') != 'dead_host' AND link NOT LIKE '%news.google.%' "
+        "AND fulltext_attempted_at > datetime('now', ?)",
+        (f"-{int(config.FULLTEXT_DEAD_HOST_DAYS)} days",),
+    ):
+        tries[pub] += 1
+        oks[pub] += status == "ok"
+    dead = [p for p, n in tries.items() if n >= config.FULLTEXT_DEAD_HOST_MIN_TRIES and not oks[p]]
+    if not dead:
+        return set()
+    wanted = set(article_ids)
+    return {r[0] for r in conn.execute(
+        f"SELECT article_id FROM articles_raw WHERE publisher_name IN ({','.join('?' * len(dead))}) "
+        "AND link LIKE '%news.google.%'", dead) if r[0] in wanted}
+
+
 def run_fulltext(conn, limit: int | None = None, days: int | None = None,
                  workers: int | None = None, min_score: int | None = None,
                  balance_countries: bool = False,
-                 article_ids: list[int] | None = None, direct_only: bool = False) -> dict:
+                 article_ids: list[int] | None = None, direct_only: bool = False,
+                 unscored_only: bool = False) -> dict:
     """keep·본문미보유 기사의 원문 본문을 병렬 추출·저장.
 
     days: 지정 시 최근 N일 게시분만(전체 백로그 대신 최신치 — 부하 절감).
@@ -154,6 +180,9 @@ def run_fulltext(conn, limit: int | None = None, days: int | None = None,
     balance_countries: 국가별 1순위→2순위 순으로 뽑아 대형 국가의 한도 독점을 막는다.
     article_ids: 실제 노출 기사와 검증된 형제를 명시하면 keep·대표 조건 대신 이 집합만 처리.
     direct_only: 링크 해소 직후 보강은 Google 디코딩을 다시 시도하지 않는다.
+    unscored_only: 아직 채점 전인 기사만 — 랭커 직전 1차 추출용. 처리창이 7일로 넓어진 날(12/8~22 매일)
+        이미 채점이 끝난 지난 기사가 한도 500건의 82%(407/495, 12/22)를 써서 오늘 기사 대부분이
+        제목만으로 채점됐다.
     """
     ensure_columns(conn)
     limit = limit or config.FULLTEXT_LIMIT
@@ -168,6 +197,8 @@ def run_fulltext(conn, limit: int | None = None, days: int | None = None,
         target_params = ids
         date_clause, params = "", []
     direct_clause = " AND a.link NOT LIKE '%news.google.%'" if direct_only else ""
+    if unscored_only:
+        direct_clause += " AND a.ai_score IS NULL"
     retry_modifiers = (
         f"-{int(config.FULLTEXT_TRANSIENT_RETRY_HOURS)} hours",
         f"-{int(config.FULLTEXT_EMPTY_RETRY_HOURS)} hours",
@@ -212,8 +243,9 @@ def run_fulltext(conn, limit: int | None = None, days: int | None = None,
     ).fetchall()
     # 성공 가능성 없는 호스트는 한도를 쓰지 않게 미리 빼고, 빈 자리는 다음 후보로 채운다.
     dead = _dead_hosts(conn)
-    skipped = [r["article_id"] for r in rows
-               if _GNEWS not in (r["link"] or "") and urlsplit(r["link"] or "").hostname in dead]
+    dead_pub = _dead_publisher_ids(conn, [r["article_id"] for r in rows if _GNEWS in (r["link"] or "")])
+    skipped = [r["article_id"] for r in rows if r["article_id"] in dead_pub
+               or (_GNEWS not in (r["link"] or "") and urlsplit(r["link"] or "").hostname in dead)]
     rows = [r for r in rows if r["article_id"] not in set(skipped)][:limit]
 
     stats = dict(total=len(rows), extracted=0, extracted_ids=[], resolved=0, failed=0,

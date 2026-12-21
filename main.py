@@ -510,7 +510,7 @@ def cmd_ai(args):
     rescue = llm_prefilter.rescue_sparse_countries(conn, days=days)
     print(f"   얇은 국가 재검토={rescue['rescued']}건 ({rescue['countries']}개국)")
     print("▶ [2/8] 본문 추출(keep 원문)...")
-    sf = _ai_guard(lambda: fulltext.run_fulltext(conn, days=days), "ai")
+    sf = _ai_guard(lambda: fulltext.run_fulltext(conn, days=days, unscored_only=True), "ai")
     print(f"   본문={sf['extracted']} URL해소={sf['resolved']} 실패={sf['failed']}")
     print("▶ [3/8] AI 분석[영어]...")
     s2 = _ai_guard(lambda: llm_ranker.run_rank(conn, days=days, use_batch=ub), "ai")
@@ -519,7 +519,7 @@ def cmd_ai(args):
     print("▶ 상위 후보 본문 추가 확보·재분석...")
     sp = _ai_guard(
         lambda: fulltext.run_fulltext(
-            conn, days=days, limit=config.PRIORITY_FULLTEXT_LIMIT,
+            conn, days=requested_days, limit=config.PRIORITY_FULLTEXT_LIMIT,   # 넓어진 창의 지난 기사에 한도를 쓰지 않는다
             min_score=config.PRIORITY_FULLTEXT_MIN_SCORE, balance_countries=True,
         ),
         "ai",

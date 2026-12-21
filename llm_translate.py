@@ -33,7 +33,9 @@ _SYS = {
     "ko": ("You are rewriting financial news into concise Korean for busy bankers. "
            "Rules: ① title_ko — 15자 이내, 핵심 사실만, 신문 헤드라인 스타일 "
            "② summary — 2문장 이내, 단문, '~다' 체. "
-           "   중요: title_ko 내용을 절대 반복하지 말 것. title_ko가 다루지 않은 배경·수치·영향만 서술. "
+           "   title_ko가 이미 말한 사실은 되풀이하지 말고 영문 summary의 나머지 사실을 쓸 것. "
+           "   영문 summary에 없는 배경·해석·전망·평가를 절대 덧붙이지 말 것. 영문 summary가 한 문장이면 "
+           "   제목과 겹치더라도 그 한 문장만 한 문장으로 옮길 것. "
            "Keep KB branch names (예: 뉴욕지점, 프라삭은행). "
            "Preserve trading-session qualifiers: first-session close = 오전장 마감, "
            "intraday = 장중, full-day close = 종가. Never drop the session qualifier. "
@@ -150,6 +152,7 @@ def run_translate(conn, provider: LLMProvider | None = None,
         has_title_ko = bool((r["title_ko"] or "").strip())
         en_title = r['title_en'] or r['title'] or ''
         bad_summary = (not has_ko or text_quality.korean_issues(r['summary_en'] or '', r['summary_ko'] or '')
+                       or text_quality.padded_translation(r['summary_en'], r['summary_ko'])
                        or numeric_guard.amount_mismatch(r['summary_en'] or '', r['summary_ko'] or ''))
         bad_title = (not has_title_ko or text_quality.korean_issues(en_title, r['title_ko'] or '', headline=True)
                      or numeric_guard.amount_mismatch(en_title+' '+(r['summary_en'] or ''), r['title_ko'] or ''))
@@ -161,7 +164,9 @@ def run_translate(conn, provider: LLMProvider | None = None,
             src_s = r["summary_ko"]
         else:
             continue
-        requests.append((cid, _SYS[target], _user(src_s, en_title), 600))
+        # 원화는 코드가 환산해 넘긴다 — 모델은 그대로 옮기기만 한다(검증은 영문 원문 기준)
+        user = _user(src_s, en_title)
+        requests.append((cid, _SYS[target], numeric_guard.amounts_to_korean(user) if target == "ko" else user, 600))
         meta[cid] = (r, target, src_s, en_title, bad_summary, bad_title)
         if len(requests) >= limit:
             break
@@ -175,6 +180,8 @@ def run_translate(conn, provider: LLMProvider | None = None,
 
     def korean_candidate(data, row, src, title, bad_summary, bad_title):
         s = str(data.get('summary') or '')[:1500] if bad_summary else row['summary_ko']
+        if text_quality.padded_translation(src, s):
+            s = text_quality.first_sentence(s)
         t = str(data.get('title_ko') or '')[:100] if bad_title else row['title_ko']
         errors = (not s or not t or numeric_guard.amount_mismatch(src+' '+title, s+' '+t)
                   or text_quality.korean_issues(src, s)
@@ -191,7 +198,8 @@ def run_translate(conn, provider: LLMProvider | None = None,
         if target == "ko":
             candidate = korean_candidate(data,r,src_s,title,bad_summary,bad_title)
             if candidate is None:
-                retry.append((cid,_SYS['ko'],_user(src_s,title)+'\nPrevious output failed validation. '
+                retry.append((cid,_SYS['ko'],numeric_guard.amounts_to_korean(_user(src_s,title))
+                              +'\nPrevious output failed validation. '
                               'Preserve exchange-rate units and percentage periods; remove Japanese kana.',600))
                 continue
             cur.execute("UPDATE articles_raw SET summary_ko=?, title_ko=? WHERE article_id=?",

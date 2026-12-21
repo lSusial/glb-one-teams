@@ -352,8 +352,14 @@ def _published_line(row) -> str:
     """기사 게시일 줄. 연도 없는 날짜('Nov. 10')를 모델이 학습 시점 연도로 채우지 않게 기준일을 준다
     (2026-10-08 CN 희토류 유예 만료 'November 10, 2025' — 실제는 2026년, 본문엔 '5주 남음')."""
     d = (row["published_at"] or "")[:10]
-    return (f"게시일: {d} — 연도가 없는 날짜·'내달' 같은 상대 표현은 이 게시일 기준으로 연도를 정할 것\n"
-            if d else "")
+    if not d:
+        return ""
+    try:   # 요일이 없으면 'on Friday'를 게시일 전날로 잘못 센다(12/22 BOJ 인상 12/18(금)을 '12월 19일'로)
+        wd = f" ({'월화수목금토일'[date.fromisoformat(d).weekday()]}요일)"
+    except ValueError:
+        wd = ""
+    return (f"게시일: {d}{wd} — 연도가 없는 날짜·'내달' 같은 상대 표현은 이 게시일 기준으로 연도를 정할 것. "
+            "'on Friday' 같은 요일은 게시일 이전 가장 가까운 그 요일\n")
 
 
 def _event_year(value) -> int | None:
