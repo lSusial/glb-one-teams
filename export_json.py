@@ -889,7 +889,7 @@ def _compute_korean_fi(conn, days: int | None = 30, limit: int = 30) -> list[dic
             FROM articles_raw a JOIN media_sources m ON m.source_id = a.source_id
             WHERE a.korean_fi IS NOT NULL AND a.korean_fi != '' AND a.duplicate_of IS NULL
               AND (COALESCE(a.summary_ko, '') != '' OR COALESCE(a.summary_en, '') != ''){_ARCHIVE_LINK_EXCL}
-              AND m.primary_country_code IN ({ph}){dc}
+              AND {db.effective_country_expr()} IN ({ph}){dc}
             ORDER BY a.ai_score DESC LIMIT ?""",
         (*all_cc, *params, fetch_limit),
     ).fetchall()
@@ -898,8 +898,8 @@ def _compute_korean_fi(conn, days: int | None = 30, limit: int = 30) -> list[dic
 
     clusters = _cluster_dedup(
         rows, cm,
-        sig=lambda r: _sig_tokens(_strip_source_suffix(r["title"])),
-        threshold=config.NON_PRESENCE_DEDUP_SIM, rep="rank",
+        sig=lambda r: _sig_tokens(_strip_source_suffix(r["title"]) + " " + (r["summary_en"] or "")),
+        threshold=_PERSONNEL_DEDUP_SIM, rep="rank",
     )[:limit]
 
     out = []
