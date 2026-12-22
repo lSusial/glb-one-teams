@@ -242,6 +242,22 @@ class HighlightRepeatTests(unittest.TestCase):
         out = briefing._merge_same_events(p, items, [], [{'headline_en': 'old'}], floor=4)
         self.assertEqual([i['source_article_ids'][0] for i in out], [1, 2, 4, 5])
 
+    def test_short_list_is_topped_up_from_unused_candidates(self):
+        db = sqlite3.connect(':memory:')
+        db.row_factory = sqlite3.Row
+        self.addCleanup(db.close)
+        db.execute('CREATE TABLE articles_raw(article_id INTEGER PRIMARY KEY)')
+        rows = [{'article_id': i, 'title': f'title {i}', 'title_ko': '', 'summary_ko': '', 'summary_en': ''}
+                for i in (1, 2)]
+        have = {'headline_en': 'Central bank holds rate', 'headline_ko': '중앙은행 금리 동결',
+                'country_codes': ['US'], 'source_article_ids': [1]}
+        p = FakeProvider({'highlights': [{'headline_en': 'Regulator fines lender', 'headline_ko': '감독당국, 은행에 과태료',
+                                          'country_codes': ['GB'], 'source_article_ids': [2]}]})
+        user = '상위 기사:\n- [article_id=1] a\n- [article_id=2] b'
+        out = briefing._top_up_highlights(db, p, [have], rows, user, [])
+        self.assertEqual([i['source_article_ids'] for i in out], [[1], [2]])
+        self.assertNotIn('[article_id=1]', p.users[0])
+
 
 if __name__ == '__main__':
     unittest.main()

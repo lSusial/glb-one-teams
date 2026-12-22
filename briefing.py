@@ -687,6 +687,37 @@ def _merge_same_events(provider, items: list, rows, prev: list = (), floor: int 
     return [it for i, it in enumerate(items, 1) if it is not None and i not in drop]
 
 
+def _top_up_highlights(conn, provider, items: list, rows, user: str, prev: list) -> list:
+    """최소 건수에 못 미치면 아직 안 쓴 후보로 한 번 더 뽑아 채운다(같은 검증을 그대로 거친다, 실패 시 그대로).
+
+    12/22 재생성: 15건 요청 → 출처 확인·반복 제외 후 8건 → 같은 사건 정리 후 7건."""
+    used = {int(a) for it in items for a in it.get("source_article_ids") or []}
+    rest = [r for r in rows if int(r["article_id"]) not in used]
+    if not rest:
+        return items
+    asked = config.HIGHLIGHTS_COUNT - len(items) + config.HIGHLIGHTS_EXTRA
+    head, _, tail = user.partition("\n\n최근 ")
+    head = "\n".join(l for l in head.split("\n")
+                     if not any(l.startswith(f"- [article_id={a}]") for a in used))
+    note = head + ("\n\n최근 " + tail if tail else "")
+    note += "\n\n이미 선정한 항목 — 같은 사건은 넣지 말 것:\n" + "\n".join(
+        f"- {it.get('headline_en') or it.get('headline_ko') or ''}" for it in items)
+    try:
+        data = provider.complete_json(_system_highlights(asked), note, max_tokens=8000) or {}
+    except Exception as e:  # noqa: BLE001 — 채우기 실패는 1차 결과를 막지 않는다
+        log.warning("글로벌 핵심 채우기 실패(건너뜀): %r", e)
+        return items
+    more = _validate_highlight_sources(data.get("highlights") or [], rest, asked)
+    more = [it for it in _drop_repeats(items + more, prev) if it not in items]
+    merged = _merge_same_events(provider, items + more, rows, prev, floor=config.HIGHLIGHTS_MIN_COUNT)
+    selected = _select_highlights(merged, config.HIGHLIGHTS_COUNT, config.HIGHLIGHTS_PER_COUNTRY,
+                                  config.HIGHLIGHTS_MIN_GLOBAL, config.HIGHLIGHTS_MAX_GLOBAL)
+    new = [it for it in selected if it not in items]
+    if new:
+        new = _verify_highlights_ko(conn, provider, new)
+    return (items + new)[:config.HIGHLIGHTS_COUNT]
+
+
 def _verify_highlights_ko(conn, provider, items: list) -> list:
     """홈 핵심 헤드라인과 근거 기사(제목·카드 요약·긴 요약)의 한국어를 영문과 의미 대조(LLM 1콜).
 
@@ -918,6 +949,9 @@ def generate_daily_highlights(
     log.info("글로벌 핵심 — 국가 상한 적용 후 %d건", len(items))
     items = _verify_highlights_ko(conn, provider, items)
     log.info("글로벌 핵심 — 영한 대조 후 %d건", len(items))
+    if 0 < len(items) < config.HIGHLIGHTS_MIN_COUNT:
+        items = _top_up_highlights(conn, provider, items, rows, user, prev)
+        log.info("글로벌 핵심 — 남은 후보로 채운 뒤 %d건", len(items))
 
     if not items:
         log.info("글로벌 핵심 — LLM이 0개 반환, 스킵")
