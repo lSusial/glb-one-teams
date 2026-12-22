@@ -236,6 +236,12 @@ class HighlightRepeatTests(unittest.TestCase):
         # 이전 목록이 없으면 repeats는 무시한다
         self.assertEqual(len(briefing._merge_same_events(FakeProvider({'repeats': [1]}), items, [])), 2)
 
+    def test_repeat_removal_keeps_the_minimum_count(self):
+        items = [{'headline_en': f'story {i}', 'source_article_ids': [i]} for i in range(1, 6)]
+        p = FakeProvider({'repeats': [1, 2, 3]})
+        out = briefing._merge_same_events(p, items, [], [{'headline_en': 'old'}], floor=4)
+        self.assertEqual([i['source_article_ids'][0] for i in out], [1, 2, 4, 5])
+
 
 if __name__ == '__main__':
     unittest.main()

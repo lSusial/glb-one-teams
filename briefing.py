@@ -643,7 +643,7 @@ _SYSTEM_SAME_EVENT = (
 )
 
 
-def _merge_same_events(provider, items: list, rows, prev: list = ()) -> list:
+def _merge_same_events(provider, items: list, rows, prev: list = (), floor: int = 0) -> list:
     """같은 사건이 다른 표현으로 여러 칸을 차지하면 중요도가 앞선 1건만 남긴다(LLM 1콜, 실패 시 그대로).
 
     헤드라인 단어 겹침으로는 못 잡는다 — 12/21 '미국, 이란산 석유 거래 인도 기업 제재'와
@@ -675,8 +675,13 @@ def _merge_same_events(provider, items: list, rows, prev: list = ()) -> list:
                 and 1 <= int(x) <= len(items)}
         for n in sorted(reps - drop):
             log.info("글로벌 핵심 최근 반복(검증) — 제외: %s", (items[n - 1].get("headline_ko") or "")[:60])
-        items = [it if i not in reps else None for i, it in enumerate(items, 1)]
         drop -= reps
+        # 반복 제외로 최소 건수(floor) 밑으로 내려가면 중요도 순으로 되살린다 — 12/22 재생성에서 홈 핵심이 4건.
+        short = floor - (len(items) - len(drop) - len(reps))
+        for n in sorted(reps)[:max(0, short)]:
+            reps.discard(n)
+            log.info("글로벌 핵심 최근 반복이나 최소 건수 유지로 남김: %s", (items[n - 1].get("headline_ko") or "")[:60])
+        items = [it if i not in reps else None for i, it in enumerate(items, 1)]
     for n in sorted(drop):
         log.info("글로벌 핵심 같은 사건(검증) — 제외: %s", (items[n - 1].get("headline_ko") or "")[:60])
     return [it for i, it in enumerate(items, 1) if it is not None and i not in drop]
@@ -905,10 +910,14 @@ def generate_daily_highlights(
         data = provider.complete_json(_system_highlights(asked), user, max_tokens=8000)
     items = _validate_highlight_sources(data.get("highlights") or [], rows, asked)
     items = _drop_repeats(items, prev)
-    items = _merge_same_events(provider, items, rows, prev)
+    log.info("글로벌 핵심 — 출처 확인·반복 헤드라인 제외 후 %d건", len(items))
+    items = _merge_same_events(provider, items, rows, prev, floor=config.HIGHLIGHTS_MIN_COUNT)
+    log.info("글로벌 핵심 — 같은 사건 정리 후 %d건", len(items))
     items = _select_highlights(items, count, config.HIGHLIGHTS_PER_COUNTRY,
                                config.HIGHLIGHTS_MIN_GLOBAL, config.HIGHLIGHTS_MAX_GLOBAL)
+    log.info("글로벌 핵심 — 국가 상한 적용 후 %d건", len(items))
     items = _verify_highlights_ko(conn, provider, items)
+    log.info("글로벌 핵심 — 영한 대조 후 %d건", len(items))
 
     if not items:
         log.info("글로벌 핵심 — LLM이 0개 반환, 스킵")
