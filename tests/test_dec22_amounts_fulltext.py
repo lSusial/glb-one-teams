@@ -258,6 +258,23 @@ class HighlightRepeatTests(unittest.TestCase):
         self.assertEqual([i['source_article_ids'] for i in out], [[1], [2]])
         self.assertNotIn('[article_id=1]', p.users[0])
 
+    def test_older_repeats_fill_the_list_but_yesterdays_do_not(self):
+        db = sqlite3.connect(':memory:')
+        db.row_factory = sqlite3.Row
+        self.addCleanup(db.close)
+        db.execute('CREATE TABLE articles_raw(article_id INTEGER PRIMARY KEY)')
+        briefing.ensure_highlights_table(db)
+        for day, head in (('2026-12-21', 'Indonesia finalizes tariff deal'), ('2026-12-20', 'Bank of Japan raises rate')):
+            db.execute('INSERT INTO daily_highlights(date, items) VALUES(?, ?)',
+                       (day, json.dumps([{'headline_en': head}])))
+
+        def item(aid, head, cc):
+            return {'headline_en': head, 'headline_ko': '제목', 'country_codes': [cc], 'source_article_ids': [aid]}
+        have = [item(1, 'Regulator fines lender', 'GB')]
+        spare = [item(2, 'Indonesia finalizes tariff deal', 'ID'), item(3, 'Bank of Japan raises rate', 'JP')]
+        out = briefing._fill_from_older_repeats(db, FakeProvider({'results': []}), have, spare, '2026-12-22')
+        self.assertEqual([i['source_article_ids'] for i in out], [[1], [3]])
+
 
 if __name__ == '__main__':
     unittest.main()

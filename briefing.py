@@ -584,13 +584,13 @@ def _validate_highlight_sources(items: list, rows, limit: int) -> list[dict]:
     return out
 
 
-def _previous_highlights(conn, tdate: str) -> list:
+def _previous_highlights(conn, tdate: str, days: int | None = None) -> list:
     """tdate 직전 HIGHLIGHTS_REPEAT_DAYS일의 홈 핵심 항목, 최근 날짜부터(없으면 빈 목록).
 
     어제만 보면 하루 건너 다시 나온다 — BOJ 인상이 12/19·20에 나가고 21일 빠졌다가 22일 홈에 또 노출."""
     out = []
     for row in conn.execute("SELECT items FROM daily_highlights WHERE date < ? AND date >= date(?, ?) ORDER BY date DESC",
-                            (tdate, tdate, f"-{int(config.HIGHLIGHTS_REPEAT_DAYS)} days")):
+                            (tdate, tdate, f"-{int(days or config.HIGHLIGHTS_REPEAT_DAYS)} days")):
         try:
             out += json.loads(row["items"]) or []
         except (TypeError, ValueError):
@@ -716,6 +716,21 @@ def _top_up_highlights(conn, provider, items: list, rows, user: str, prev: list)
     if new:
         new = _verify_highlights_ko(conn, provider, new)
     return (items + new)[:config.HIGHLIGHTS_COUNT]
+
+
+def _fill_from_older_repeats(conn, provider, items: list, spare: list, tdate: str) -> list:
+    """그래도 최소 건수에 못 미치면, 반복으로 뺀 항목 중 어제 핵심과 겹치지 않는 것(2~3일 전 이슈)으로 채운다.
+
+    12/22 재생성: 3일 반복 제외로 6건 — 다시 뽑아도 같은 이슈가 올라와 또 빠진다."""
+    spare = [it for it in spare if it not in items]
+    pool = _drop_repeats(items + spare, _previous_highlights(conn, tdate, days=1))
+    extra = [it for it in pool if it not in items]
+    selected = _select_highlights(items + extra, config.HIGHLIGHTS_MIN_COUNT, config.HIGHLIGHTS_PER_COUNTRY,
+                                  config.HIGHLIGHTS_MIN_GLOBAL, config.HIGHLIGHTS_MAX_GLOBAL)
+    new = [it for it in selected if it not in items][:config.HIGHLIGHTS_MIN_COUNT - len(items)]
+    if new:
+        new = _verify_highlights_ko(conn, provider, new)
+    return items + new
 
 
 def _verify_highlights_ko(conn, provider, items: list) -> list:
@@ -940,6 +955,7 @@ def generate_daily_highlights(
         log.warning("글로벌 핵심 — 응답 해석 실패(항목 없음), 1회 재요청")
         data = provider.complete_json(_system_highlights(asked), user, max_tokens=8000)
     items = _validate_highlight_sources(data.get("highlights") or [], rows, asked)
+    validated = list(items)
     items = _drop_repeats(items, prev)
     log.info("글로벌 핵심 — 출처 확인·반복 헤드라인 제외 후 %d건", len(items))
     items = _merge_same_events(provider, items, rows, prev, floor=config.HIGHLIGHTS_MIN_COUNT)
@@ -952,6 +968,9 @@ def generate_daily_highlights(
     if 0 < len(items) < config.HIGHLIGHTS_MIN_COUNT:
         items = _top_up_highlights(conn, provider, items, rows, user, prev)
         log.info("글로벌 핵심 — 남은 후보로 채운 뒤 %d건", len(items))
+    if 0 < len(items) < config.HIGHLIGHTS_MIN_COUNT:
+        items = _fill_from_older_repeats(conn, provider, items, validated, tdate)
+        log.info("글로벌 핵심 — 2~3일 전 이슈로 채운 뒤 %d건", len(items))
 
     if not items:
         log.info("글로벌 핵심 — LLM이 0개 반환, 스킵")
