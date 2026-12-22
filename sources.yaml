@@ -723,6 +723,8 @@ sources:
       # irrawaddy.com/feed → 403 차단 → Google News 우회
       - section: top
         url: https://news.google.com/rss/search?q=site:irrawaddy.com+when:7d&hl=en-US&gl=US&ceid=US:en
+      - section: business
+        url: https://news.google.com/rss/search?q=site:irrawaddy.com+kyat+OR+economy+when:7d&hl=en-US&gl=US&ceid=US:en
 
   - media_name: Myanmar Now
     country: MM
@@ -740,7 +742,7 @@ sources:
     categories: [MM]
     feeds:
       - section: top
-        url: https://news.google.com/rss/search?q=site:mizzima.com+when:7d&hl=en-US&gl=US&ceid=US:en
+        url: https://news.google.com/rss/search?q=site:eng.mizzima.com+when:7d&hl=en-US&gl=US&ceid=US:en
 
   - media_name: Eleven Media
     country: MM
@@ -1075,6 +1077,29 @@ sources:
       # 섞여 있지만(제약·테크 보도자료 등) 키워드 필터가 걸러낸다.
       - section: top
         url: https://news.google.com/rss/search?q=site:laotiantimes.com+when:14d&hl=en-US&gl=US&ceid=US:en
+      # 경제 전용 직접 피드(12/22 확인: 13건, 전부 라오스 경제) — 위 검색은 12/11 이후 새 기사 없음
+      - section: business
+        url: https://laotiantimes.com/category/economy/feed/
+
+  - media_name: KPL
+    country: LA
+    language: en
+    tier: 2
+    categories: [LA]
+    feeds:
+      - section: top
+        url: https://news.google.com/rss/search?q=site:kpl.gov.la+when:7d&hl=en-US&gl=US&ceid=US:en
+      - section: business
+        url: https://news.google.com/rss/search?q=%22Bank+of+the+Lao+PDR%22+when:7d&hl=en-US&gl=US&ceid=US:en
+
+  - media_name: GNews Myanmar
+    country: MM
+    language: en
+    tier: 2
+    categories: [MM]
+    feeds:
+      - section: business
+        url: https://news.google.com/rss/search?q=Myanmar+(kyat+OR+%22Central+Bank+of+Myanmar%22)+when:3d&hl=en-US&gl=US&ceid=US:en
 
   # ============================================================
   # KB 미진출국 (13) — 통합 피드 전용, 경량 수집(Google News 국가명+금융 키워드)

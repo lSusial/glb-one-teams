@@ -1039,6 +1039,40 @@ def country_watch_candidate_ids(conn, days: int = 1) -> dict[str, list[int]]:
     return out
 
 
+def _thin_fill_rows(conn, cc: str, have: set[int], need: int) -> list:
+    """MM·LA처럼 기사가 적은 나라의 빈 자리를 지난 THIN_COUNTRY_DAYS일 기사로 채운다(55점 이상 우선, 최신순).
+
+    55점 미만은 관심 기사와 같은 조건(본문 확보 또는 Tier 1, 출처 충돌 없음)이어야 한다."""
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(articles_raw)")}
+    source_ok = " AND COALESCE(a.source_conflict, '') = ''" if "source_conflict" in cols else ""
+    body_ok = "COALESCE(a.full_text, '') <> ''" if "full_text" in cols else "0"
+    dc, params = _date_clause(config.THIN_COUNTRY_DAYS - 1)
+    rows = conn.execute(
+        f"""SELECT a.article_id, a.title, a.title_ko, a.title_en, m.language,
+                   a.summary_ko, a.summary_en, a.expanded_summary, a.expanded_summary_en,
+                   a.event_type, a.personnel_move, m.tier, a.topics, a.link,
+                   a.published_at, a.ai_score, a.source_links, a.korean_fi,
+                   {db.publisher_expr()} AS media_name, a.primary_country, m.primary_country_code cc
+            FROM articles_raw a JOIN media_sources m ON m.source_id = a.source_id
+            WHERE {db.effective_country_expr()} = ? AND a.duplicate_of IS NULL
+              AND COALESCE(a.summary_en, '') <> ''
+              AND (a.ai_score >= ? OR (a.ai_score >= ? AND ({body_ok} OR m.tier <= 1){source_ok}))
+              {dc}{_ARCHIVE_LINK_EXCL}{db.blocked_publisher_sql("a")}
+            ORDER BY (a.ai_score >= ?) DESC, a.published_at DESC, a.ai_score DESC""",
+        (cc, config.AI_SCORE_ACTIVE_THRESHOLD, config.COUNTRY_WATCH_FLOOR, *params,
+         config.AI_SCORE_ACTIVE_THRESHOLD),
+    ).fetchall()
+    as_of, out = _snapshot_date(conn), []
+    for r in rows:
+        if len(out) >= need:
+            break
+        if (r["article_id"] in have or not _on_country_tab(r, cc) or llm_dedup.expired_preview_ids(
+                [(r["article_id"], r["published_at"], r["title_ko"], r["title_en"], r["title"])], as_of)):
+            continue
+        out.append(r)
+    return out
+
+
 def visible_article_ids(conn) -> set[int]:
     """실제 화면 선택 로직으로 긴 요약 생성 대상을 고른다. 관련 링크는 별도 카드가 아니다."""
     urls, ids = set(), set()
@@ -1182,6 +1216,13 @@ def export_countries(conn, active_only: bool = True, days: int = 1, write: bool 
                 watch_rows = [a for a in watch_rows if a["article_id"] not in have]
                 rows = rows + watch_rows[:config.COUNTRY_WATCH_MAX - len(rows)]
                 watch_ids = {a["article_id"] for a in watch_rows}
+
+            if cc in config.THIN_COUNTRY_CODES and len(rows) < config.COUNTRY_WATCH_TRIGGER:
+                older = _thin_fill_rows(conn, cc, {a["article_id"] for a in rows},
+                                        config.COUNTRY_WATCH_MAX - len(rows))
+                rows = rows + older
+                watch_ids |= {a["article_id"] for a in older
+                              if a["ai_score"] < config.AI_SCORE_ACTIVE_THRESHOLD}
 
         articles = []
         for i, a in enumerate(rows):

@@ -115,6 +115,8 @@ def run_translate(conn, provider: LLMProvider | None = None,
     long_ids = _long_window_visible_ids(conn)
     long_in = ",".join("?" * len(long_ids)) or "NULL"
 
+    thin_in = ",".join("?" * len(config.THIN_COUNTRY_CODES))
+
     rows = conn.execute(
         f"""
         SELECT a.article_id, a.title, a.title_en, a.summary_en,
@@ -131,12 +133,17 @@ def run_translate(conn, provider: LLMProvider | None = None,
                     (SELECT MAX(substr(published_at,1,10)) FROM articles_raw), '-1 day') )
             -- 긴 기간 화면은 상한·중복 제거 뒤 실제 선택된 카드만 번역한다.
             OR a.article_id IN ({long_in})
+            -- MM·LA는 지난 며칠 기사도 국가 탭에 나간다(THIN_COUNTRY_DAYS).
+            OR (m.primary_country_code IN ({thin_in}) AND a.ai_score >= ?
+                AND substr(a.published_at,1,10) >= date(
+                    (SELECT MAX(substr(published_at,1,10)) FROM articles_raw), ?))
           )
           AND (COALESCE(a.summary_en,'') <> '' OR COALESCE(a.summary_ko,'') <> '')
         ORDER BY a.ai_score DESC
         """,
         (config.AI_SCORE_ACTIVE_THRESHOLD, *config.NON_PRESENCE_CODES, config.SOCIETY_ACTIVE_FLOOR,
-         *watch_ids, *long_ids),
+         *watch_ids, *long_ids, *config.THIN_COUNTRY_CODES, config.COUNTRY_WATCH_FLOOR,
+         f"-{config.THIN_COUNTRY_DAYS - 1} days"),
     ).fetchall()
     if article_ids is not None:
         allowed = {int(x) for x in article_ids}

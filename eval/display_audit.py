@@ -286,7 +286,7 @@ def main() -> int:
             age = (today - datetime.strptime(a["d"], "%Y-%m-%d").date()).days
         except Exception:
             continue
-        if age >= args.stale_days:
+        if age >= args.stale_days and not (cc in config.THIN_COUNTRY_CODES and age < config.THIN_COUNTRY_DAYS):
             add("STALE", f"[{w}] {age}일 전 · {short(a)}")
         if age >= 2 and L.is_preview(a.get("t_en"), a.get("t")):
             add("PREVIEW_SHOWN", f"[{w}] 예고성 기사가 {age}일째 노출 · {short(a)}")

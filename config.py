@@ -120,6 +120,8 @@ AI_SCORE_ACTIVE_THRESHOLD = 55
 COUNTRY_WATCH_FLOOR = 45       # 관심 기사 후보로 허용하는 점수 하한(SOCIETY_ACTIVE_FLOOR와 동일 선)
 COUNTRY_WATCH_TRIGGER = 2      # ACTIVE가 이 값 미만(얇은 국가 포함)인 국가만 관심 기사로 보충
 COUNTRY_WATCH_MAX = 2          # 보충 후 국가당 최대 기사 수(ACTIVE+관심 합산)
+THIN_COUNTRY_CODES = ("MM", "LA")   # 기사가 원래 적은 나라 — 전일+당일이 TRIGGER 미만이면 지난 기사로 MAX까지
+THIN_COUNTRY_DAYS = 7
 # 2026-10-15: ACTIVE==0일 때만 1건 보충하던 걸 확대 — 라오스처럼 0건은 물론 1건뿐인
 # '얇은' 국가도 바로 밑 점수대(45~54) 기사로 최소 2건은 보여준다.
 
