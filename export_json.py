@@ -1541,6 +1541,29 @@ def _signal_band(mood_level: int | None) -> str:
     return "stop"
 
 
+def _steady_band(mood_level: int, prev: str | None) -> str:
+    """직전 색(prev)을 고려한 신호 — 경계를 SIGNAL_HYSTERESIS점 넘게 벗어나야 바꾼다."""
+    rank = {"stop": 0, "warn": 1, "go": 2}
+    raw = _signal_band(mood_level)
+    if prev not in rank or raw == prev:
+        return raw
+    margin = config.SIGNAL_HYSTERESIS
+    return _signal_band(mood_level + margin if rank[raw] < rank[prev] else mood_level - margin)
+
+
+def _previous_signals(snapshot_date: str) -> dict[str, str]:
+    """snapshot_date 직전 아카이브의 국가별 신호. 같은 날 다시 export해도 결과가 같다(없으면 빈 dict)."""
+    root = config.EXPORT_DIR / "archive"
+    days = sorted((p.name for p in root.glob("*/") if p.name < snapshot_date), reverse=True) if root.exists() else []
+    for day in days[:1]:
+        try:
+            data = json.loads((root / day / "countries.json").read_text(encoding="utf-8"))
+            return {c["cc"]: c.get("signal") for c in data.get("countries", [])}
+        except (OSError, ValueError, KeyError, AttributeError):
+            pass
+    return {}
+
+
 def _compute_country_section(conn, days: int | None = 1, top_n: int = 5) -> list[dict]:
     """brief.html '국가별 오늘의 이슈' + '시장 무드 배지'가 공유하는 top-N 국가 블록.
 
@@ -1632,6 +1655,7 @@ def _compute_country_signals(conn, days: int | None = 1) -> list[dict]:
     sig_by_cc = active_by_cc(max(days, config.SIGNAL_WINDOW_DAYS)) if days else by_cc
 
     indicators = _country_indicators(conn)
+    prev_states = _previous_signals(_snapshot_date(conn))
 
     out = []
     for cc, flag in _FLAGS.items():
@@ -1639,7 +1663,8 @@ def _compute_country_signals(conn, days: int | None = 1) -> list[dict]:
         sig_arts = sig_by_cc[cc]
         cc_inds = indicators.get(cc, [])
         mood_level, _trend = _mood_level(sig_arts, cc_inds)
-        state = _signal_band(mood_level) if len(sig_arts) >= config.SIGNAL_MIN_ARTICLES else "unknown"
+        state = (_steady_band(mood_level, prev_states.get(cc))
+                 if len(sig_arts) >= config.SIGNAL_MIN_ARTICLES else "unknown")
 
         idx_list, fx = [], None
         for ind in cc_inds:
