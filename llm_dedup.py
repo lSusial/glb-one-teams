@@ -581,6 +581,57 @@ def run_dedup(conn, provider: LLMProvider | None = None,
     return out
 
 
+_SYSTEM_TAB = (
+    "You check the cards of one country's news tab for duplicates. Two cards are duplicates only if they "
+    "report the same single incident, decision or announcement (e.g. one bank's cyber fraud told by two "
+    "outlets). Same topic, same sector or cause-and-effect between different events is NOT a duplicate. "
+    'Output ONLY JSON: {"same_event_groups": [[numbers of duplicate cards]]} — [] if none.'
+)
+_TAB_MIN_OVERLAP = 0.2   # 모델이 다른 사건을 묶는 것을 막는 최소 낱말 겹침
+
+
+def merge_tab_duplicates(conn, provider=None) -> dict:
+    """국가 탭에 함께 나가는 카드 중 같은 사건을 화면상 앞선 카드 밑으로 접는다(관련 기사로 남는다).
+
+    12/22 인도 탭: 마하라슈트라은행 사이버 사기 카드 2장 — 후보 쌍 판정(run_dedup)이 놓친 것."""
+    import export_json
+    provider = provider or get_provider("fast", use_batch=False)
+    merged = 0
+    for country in export_json.export_countries(conn, write=False)["countries"]:
+        ids = [a["article_id"] for a in country["articles"]]
+        if len(ids) < 2:
+            continue
+        rows = {r["article_id"]: r for r in conn.execute(
+            f"SELECT article_id, COALESCE(NULLIF(title_en, ''), title) t, summary_en s FROM articles_raw "
+            f"WHERE article_id IN ({','.join('?' * len(ids))})", ids)}
+        text = {i: f"{rows[i]['t']} :: {(rows[i]['s'] or '')[:250]}" for i in ids}
+        try:
+            data = provider.complete_json(
+                _SYSTEM_TAB, "\n".join(f"{n}. {text[i]}" for n, i in enumerate(ids, 1)), max_tokens=400) or {}
+        except Exception as e:  # noqa: BLE001 — 실패하면 그 탭은 그대로 둔다
+            log.warning("국가 탭 중복 판정 실패 — %s: %r", country["cc"], e)
+            continue
+        done: set[int] = set()
+        for group in data.get("same_event_groups") or []:
+            if not isinstance(group, list):
+                continue
+            nums = sorted({int(x) for x in group if str(x).isdigit() and 1 <= int(x) <= len(ids)})
+            if len(nums) < 2:
+                continue
+            keep = ids[nums[0] - 1]
+            for n in nums[1:]:
+                aid = ids[n - 1]
+                if aid in done or keep in done or overlap(_tokens(text[keep]), _tokens(text[aid])) < _TAB_MIN_OVERLAP:
+                    continue
+                with conn:
+                    conn.execute("UPDATE articles_raw SET duplicate_of=?, dup_by_ai=1 "
+                                 "WHERE article_id=? OR duplicate_of=?", (keep, aid, aid))
+                done.add(aid)
+                merged += 1
+                log.info("국가 탭 중복 접기 — %s: %s ← %s", country["cc"], rows[keep]["t"][:50], rows[aid]["t"][:50])
+    return {"merged": merged}
+
+
 def refresh_representatives(conn, days: int = 7, apply: bool = False) -> dict:
     """최근 기존 AI 그룹의 멤버십은 유지하고 대표만 공통 기준으로 다시 고른다(LLM 호출 없음)."""
     dc, params = db.days_clause_data(days, alias="c")

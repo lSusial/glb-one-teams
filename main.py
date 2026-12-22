@@ -381,6 +381,13 @@ def cmd_highlights(_args):
     print(f"[highlights] 작성={s['written']}")
 
 
+def cmd_tab_dedup(_args):
+    import llm_dedup
+    conn = db.open_conn()
+    s = _ai_guard(lambda: llm_dedup.merge_tab_duplicates(conn), "tab-dedup")
+    print(f"[tab-dedup] 접음={s['merged']}건")
+
+
 def cmd_quiz(_args):
     import briefing
     conn = db.open_conn()
@@ -543,6 +550,9 @@ def cmd_ai(args):
     # 마지막 재분석으로 점수·제목이 바뀌었으므로, 후속 생성 대상 선택 전에 대표를 다시 고른다.
     reps = llm_dedup.refresh_representatives(conn, days=days or 7, apply=True)
     print(f"   본문 보강 후 그룹 대표 교체={reps['rep_changed']}건")
+    print("▶ 국가 탭 같은 사건 카드 접기...")
+    std = _ai_guard(lambda: llm_dedup.merge_tab_duplicates(conn), "ai")
+    print(f"   접음={std['merged']}건")
     print("▶ [4/8] 모달 긴 요약(노출 기사만)...")
     se = _ai_guard(lambda: llm_expand.run_expand(conn, use_batch=ub,
         article_ids=export_json.visible_article_ids(conn)), "ai")
@@ -728,6 +738,7 @@ def main():
     brf.add_argument("--type", default="weekly", help="브리핑 유형 (weekly|daily). daily=현지언론 상단 전일+당일 종합")
     brf.add_argument("--days", type=int, help="최근 N일 게시분만 (daily 기본 1=전일+당일)")
     brf.add_argument("--sync", action="store_true", help=_SYNC_HELP)
+    sub.add_parser("tab-dedup", help="국가 탭에 함께 나가는 같은 사건 카드 접기(국가당 LLM 1콜)")
     sub.add_parser("highlights", help="오늘의 글로벌 핵심 생성(전 거점 횡단, LLM 1콜)")
     sub.add_parser("quiz", help="탑이슈 퀴즈 1문항 생성(daily_highlights 기반, LLM 1콜)")
     aip = sub.add_parser("ai",        help="prefilter → rank → brief → highlights → quiz 일괄")
@@ -767,7 +778,7 @@ def main():
         "indicators": cmd_indicators, "indicators-history": cmd_indicators_history,
         "prefilter": cmd_prefilter, "fulltext": cmd_fulltext, "resolve-links": cmd_resolve_links, "rank": cmd_rank,
         "expand": cmd_expand, "ai-dedup": cmd_ai_dedup, "dedup-repair": cmd_dedup_repair,
-        "translate": cmd_translate, "brief": cmd_brief, "highlights": cmd_highlights, "quiz": cmd_quiz,
+        "translate": cmd_translate, "brief": cmd_brief, "highlights": cmd_highlights, "quiz": cmd_quiz, "tab-dedup": cmd_tab_dedup,
         "ai": cmd_ai, "export": cmd_export, "admin": cmd_admin,
         "broadcast": cmd_broadcast, "eval": cmd_eval, "repair-blocked": cmd_repair_blocked,
     }[args.cmd](args)

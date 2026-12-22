@@ -44,6 +44,7 @@ class DailyRecoveryTests(unittest.TestCase):
         targets = [
             'llm_prefilter.run_prefilter', 'llm_prefilter.rescue_sparse_countries',
             'fulltext.run_fulltext', 'llm_ranker.run_rank', 'llm_dedup.run_dedup',
+            'llm_dedup.merge_tab_duplicates',
             'fulltext.resolve_display_links', 'llm_expand.run_expand',
             'category_guard.fix_ungrounded_geo', 'llm_translate.run_translate',
             'briefing.run_briefing', 'briefing.generate_daily_highlights',
@@ -78,6 +79,7 @@ class DailyRecoveryTests(unittest.TestCase):
         targets = [
             'llm_prefilter.run_prefilter', 'llm_prefilter.rescue_sparse_countries',
             'fulltext.run_fulltext', 'llm_ranker.run_rank', 'llm_dedup.run_dedup',
+            'llm_dedup.merge_tab_duplicates',
             'fulltext.resolve_display_links', 'llm_expand.run_expand',
             'category_guard.fix_ungrounded_geo', 'llm_translate.run_translate',
             'briefing.run_briefing', 'briefing.generate_daily_highlights',

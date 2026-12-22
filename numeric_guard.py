@@ -283,6 +283,16 @@ def _ko_scale(value: float) -> str | None:
     return " ".join(parts)
 
 
+def _ko_exact(n: int) -> str:
+    """925471502 → '9억 2,547만 1,502' (반올림 없음)."""
+    parts = []
+    for name, size in (("경", 10**16), ("조", 10**12), ("억", 10**8), ("만", 10**4), ("", 1)):
+        q, n = divmod(n, size)
+        if q:
+            parts.append(f"{q:,}{name}")
+    return " ".join(parts) or "0"
+
+
 def amounts_to_korean(text: str) -> str:
     """영어식 금액을 한국어 표기로 바꾼다 — '238 million won' → '2억 3,800만 원', '$41 bn' → '410억 달러'.
 
@@ -297,6 +307,12 @@ def amounts_to_korean(text: str) -> str:
         return m[0] if not (pre or post) else f"{pre}{lo} {unit}{post}~{pre}{hi} {unit}{post}"
 
     out = _KO_CUR_RANGE.sub(spread, text)
+    # 인도식 자릿수('Rs 92,54,71,502')와 음차 단위('92크로르 루피')
+    out = re.sub(r"(?:₹|\bRs\.?|\bINR)\s*(\d{1,2}(?:,\d{2})+,\d{3})(?![\d,.])",
+                 lambda m: f"{_ko_exact(int(m[1].replace(',', '')))} 루피", out)
+    out = re.sub(rf"(?<![\w.,])({_NUM})\s?(크로르|라크)(\s?루피)?",
+                 lambda m: (f"{ko} 루피" if (ko := _ko_scale(_to_float(m[1]) * (1e7 if m[2] == '크로르' else 1e5)))
+                            else m[0]), out)
     for rx, name in _KO_CUR_RES:
         def sub(m, name=name):
             if re.search(r"\d\s+to\s+$", m.string[:m.start()]):
