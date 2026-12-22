@@ -254,7 +254,7 @@ _KO_CUR = (
     (r"(?<![A-Za-z])C\$|\bCAD", r"Canadian dollars?|CAD", "캐나다달러"),
     (r"(?<![A-Za-z])A\$|\bAUD", r"Australian dollars?|AUD", "호주달러"),
     (r"(?<![A-Za-z$])\$", None, "달러"),
-    (r"₩|\bKRW|\bW(?=\d)", r"won|KRW", "원"), (r"₹|\bRs\.?|\bINR", r"Indian rupees?|INR", "루피"),
+    (r"₩|\bKRW|\bW(?=\d)", r"won|KRW", "원"), (r"₹|\bRs\.?|\bINR", r"Indian rupees?|rupees?|INR", "루피"),
     (r"\bRp\.?|\bIDR", r"rupiah|IDR", "루피아"), (r"\bRMB|\bCNY", r"yuan|renminbi|RMB|CNY", "위안"),
     (r"\bJPY", r"yen|JPY", "엔"), (r"\bVND", r"Vietnamese dong|dong|VND", "동"), (r"฿|\bTHB", r"baht|THB", "바트"),
     (r"£|\bGBP", r"pounds?|GBP", "파운드"), (r"€|\bEUR", r"euros?|EUR", "유로"),

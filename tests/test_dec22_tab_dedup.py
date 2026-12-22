@@ -41,6 +41,7 @@ class IndianNumberTests(unittest.TestCase):
     def test_indian_grouping_and_transliterated_units(self):
         self.assertEqual(N.amounts_to_korean('Rs 92,54,71,502가 연루'), '9억 2,547만 1,502 루피가 연루')
         self.assertEqual(N.amounts_to_korean('92크로르 루피 해킹'), '9억 2,000만 루피 해킹')
+        self.assertEqual(N.amounts_to_korean('거의 5 trillion rupees를 공급'), '거의 5조 루피를 공급')
 
 
 if __name__ == '__main__':
