@@ -33,6 +33,7 @@ from collections import defaultdict
 from datetime import datetime, timezone
 from difflib import SequenceMatcher
 
+import config
 import db
 
 log = logging.getLogger("keyword_filter")
@@ -851,7 +852,7 @@ def backfill_primary_country(conn: sqlite3.Connection, recheck: bool = False) ->
 # 핵심 필터 함수 — 제목/본문 분리 점수제 (v3)
 # ---------------------------------------------------------------------------
 def _apply_keyword_filter(
-    title: str, summary: str, language: str = "en"
+    title: str, summary: str, language: str = "en", relaxed_cc: str | None = None
 ) -> tuple[str, str, int]:
     """
     제목/본문 분리 점수제 키워드 필터.
@@ -971,7 +972,10 @@ def _apply_keyword_filter(
 
     # ── 판정 ─────────────────────────────────────────────────
     # 제목에 금융 키워드가 없으면(body-only) 더 높은 기준 적용 → 오탐 감소
-    threshold = PASS_THRESHOLD if title_relevant_hit else BODY_ONLY_THRESHOLD
+    # config.THIN_FILTER_COUNTRIES 매체: 제목에 그 나라 이름만 있어도 통과(다른 나라 이름은 해당 없음 —
+    # The Diplomat 미얀마 피드에 섞인 한국·중국 기사)
+    relaxed = bool(relaxed_cc) and _first_match(title_text, COUNTRY_KEYWORDS.get(relaxed_cc, [])) is not None
+    threshold = PASS_THRESHOLD if title_relevant_hit or relaxed else BODY_ONLY_THRESHOLD
     if score >= threshold:
         return "passed", top_reason or "passed", score
     else:
@@ -993,7 +997,7 @@ def run_keyword_filter(conn: sqlite3.Connection, refilter_all: bool = False) -> 
 
     where = "1=1" if refilter_all else "a.filter_decision = 'pending'"
     rows = cur.execute(f"""
-        SELECT a.article_id, a.title, a.summary, m.language, m.tier
+        SELECT a.article_id, a.title, a.summary, m.language, m.tier, m.primary_country_code AS cc
         FROM articles_raw a
         JOIN media_sources m ON m.source_id = a.source_id
         WHERE {where}
@@ -1007,7 +1011,8 @@ def run_keyword_filter(conn: sqlite3.Connection, refilter_all: bool = False) -> 
             decision, reason, score, stage = "passed", "official_source", 99, 1
         else:
             decision, reason, score = _apply_keyword_filter(
-                row["title"] or "", row["summary"] or "", row["language"] or "en"
+                row["title"] or "", row["summary"] or "", row["language"] or "en",
+                relaxed_cc=row["cc"] if row["cc"] in config.THIN_FILTER_COUNTRIES else None,
             )
             stage = 2
 

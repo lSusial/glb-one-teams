@@ -296,6 +296,10 @@ NON_PRESENCE_CODES = tuple(NON_PRESENCE_COUNTRIES.keys())
 # 이 값 이상이면 같은 사건으로 보고 대표 1건만 남긴다(export_json._compute_non_presence).
 NON_PRESENCE_DEDUP_SIM = 0.5
 
+# 현지 경제 기사가 적은 거점 — 제목에 금융 키워드가 없어도 국가명만 나오면 키워드 필터 통과(관련성은
+# LLM 프리필터가 거른다). 12/23 'Myanmar Garment Factory Shuts'·'Laos Commissions Nam Ngum 3 Hydropower'가 탈락.
+THIN_FILTER_COUNTRIES = ("MM", "LA")
+
 # 국가 피드 노출 제어 (2026-09-17, 피드백 후속 — 인도 UPI·미국 Fed 류 스토리 홍수 방지)
 COUNTRY_MAX_ARTICLES   = 8      # 국가당 노출 최대 기사 수(스토리 dedup 후 상한)
 COUNTRY_STORY_DEDUP_SIM = 0.38  # 같은 스토리 근접중복 병합 임계(제목+요약 토큰 겹침, 0~1)
