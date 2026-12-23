@@ -723,8 +723,9 @@ sources:
       # irrawaddy.com/feed → 403 차단 → Google News 우회
       - section: top
         url: https://news.google.com/rss/search?q=site:irrawaddy.com+when:7d&hl=en-US&gl=US&ceid=US:en
+      # 12/23: 경제 섹션 RSS가 맥북에서 200으로 열림 — GN 'kyat OR economy' 쿼리는 정치·목록 페이지 위주(7일 53건 중 경제 0)
       - section: business
-        url: https://news.google.com/rss/search?q=site:irrawaddy.com+kyat+OR+economy+when:7d&hl=en-US&gl=US&ceid=US:en
+        url: https://www.irrawaddy.com/category/business/feed
 
   - media_name: Myanmar Now
     country: MM
@@ -744,10 +745,13 @@ sources:
       - section: top
         url: https://news.google.com/rss/search?q=site:eng.mizzima.com+when:7d&hl=en-US&gl=US&ceid=US:en
 
+  # 12/23 비활성: GN site: 검색이 기사 대신 목록 페이지('Business | Page 12')만 돌려줌(7일 291건 중 keep 0),
+  # 직접 RSS(elevenmyanmar.com/rss.xml)는 2022년에 멈춤. Eleven 기사는 GNews Myanmar economy 쿼리로 들어온다.
   - media_name: Eleven Media
     country: MM
     language: en
     tier: 2
+    active: false
     categories: [MM]
     feeds:
       - section: top
@@ -1065,7 +1069,8 @@ sources:
     categories: [LA]
     feeds:
       - section: top
-        url: https://news.google.com/rss/search?q=Laos+(bank+OR+finance+OR+economy)+when:1d&hl=en-US&gl=US&ceid=US:en
+        # 12/23: 'Laos'가 베트남 노동신문 Laodong.vn('Lao Động')에 걸려 7일 223건 중 115건이 베트남 은행 금리 기사 → intitle
+        url: https://news.google.com/rss/search?q=intitle:Laos+(bank+OR+finance+OR+economy+OR+investment+OR+debt+OR+trade)+when:2d&hl=en-US&gl=US&ceid=US:en
 
   - media_name: Laotian Times
     country: LA
@@ -1100,6 +1105,9 @@ sources:
     feeds:
       - section: business
         url: https://news.google.com/rss/search?q=Myanmar+(kyat+OR+%22Central+Bank+of+Myanmar%22)+when:3d&hl=en-US&gl=US&ceid=US:en
+      # 12/23: 제목에 Myanmar가 들어간 경제 기사만(GNLM·Irrawaddy·Frontier·Eleven 실기사 포함)
+      - section: economy
+        url: https://news.google.com/rss/search?q=intitle:Myanmar+(economy+OR+bank+OR+investment+OR+trade+OR+kyat+OR+exports+OR+business)+when:2d&hl=en-US&gl=US&ceid=US:en
 
   # ============================================================
   # KB 미진출국 (13) — 통합 피드 전용, 경량 수집(Google News 국가명+금융 키워드)
