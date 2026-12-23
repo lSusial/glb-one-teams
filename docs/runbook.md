@@ -21,5 +21,5 @@
 - 맥북이 잠들어 있었는지 확인한다(전원 연결, 자동 잠자기 해제).
 
 ## DB 복구
-- 백업: `data/backups/news.db.daily-*` (`.backup`으로 만든 완전한 사본).
+- 백업: `~/glb-backups/daily/news.db.daily-*` (`.backup`으로 만든 완전한 사본, iCloud 밖).
 - 파이프라인이 돌지 않을 때, `data/news.db`와 `-wal`·`-shm`을 다른 이름으로 옮긴 뒤 백업을 `data/news.db`로 복사한다.

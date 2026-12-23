@@ -9,7 +9,8 @@ DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$DIR"
 
 LOG_DIR="$DIR/data/logs"
-BACKUP_DIR="$DIR/data/backups"
+# 레포 폴더는 iCloud 동기화 영역이라 백업은 홈의 ~/glb-backups/daily에 둔다(2026-12-23, 1GB×5개가 iCloud를 채움)
+BACKUP_DIR="$HOME/glb-backups/daily"
 mkdir -p "$LOG_DIR" "$BACKUP_DIR"
 
 STAMP="$(date +%Y%m%d-%H%M%S)"
@@ -59,7 +60,7 @@ $(tail -60 "$LOG")"
     fi
 }
 
-# 1) DB 백업(최근 5개만 보관 — 나머지는 자동 삭제)
+# 1) DB 백업(최근 3개만 보관 — 나머지는 자동 삭제)
 # cp로 news.db만 복사하면 WAL(news.db-wal)에만 있는 최근 변경이 빠진다 — 2026-12-21 확인 결과
 # 12/17~21 백업 5개가 전부 12/16 상태였다(체크포인트가 막힌 동안 WAL만 700MB로 커짐).
 # SQLite 백업 API는 WAL에 있는 커밋까지 포함한 일관된 사본을 만든다.
@@ -68,7 +69,7 @@ if [ ! -f data/news.db ] || ! .venv/bin/python -c "import sqlite3,sys; s=sqlite3
     echo "✗ DB 백업 실패 — 파이프라인을 중단합니다." | tee -a "$LOG"
     exit 1
 fi
-ls -1t "$BACKUP_DIR"/news.db.daily-* 2>/dev/null | tail -n +6 | xargs -r rm -f
+ls -1t "$BACKUP_DIR"/news.db.daily-* 2>/dev/null | tail -n +4 | xargs -r rm -f
 
 # 2) 파이프라인 본체
 run_step "수집(main.py run)" .venv/bin/python main.py run
