@@ -40,7 +40,7 @@ _NOT_KO_TAIL = r"(?<![\d,.경조억만])(?<![경조억만]\s)"
 # 영문 범위의 앞 숫자에 뒤 단위·통화기호를 붙인다("US$8 to 8.5 billion" → "US$8 billion to
 # US$8.5 billion", "RM100-120 billion"). 안 그러면 앞 숫자가 8달러·100링깃으로 읽혀 정상 번역을
 # 거부한다(2026-10-20 ID BI 개입·말레이 MBSB 기사).
-_CUR_PRE = r"US\$|HK\$|S\$|\$|RM|Rp\.?\s?|Rs\.?\s?|₹|¥|£|€"
+_CUR_PRE = r"US\$|HK\$|S\$|\$|RM|Rp\.?\s?|Rs\.?\s?|Tk\.?\s?|৳|₹|¥|£|€"   # Tk: 'Tk4,500–4,800 crore'(12/23)
 # 모든 통화·접두/접미·범위 패턴에 동일하게 적용한다. 'USD 547 mln'을 547달러로
 # 읽어 정상적인 '5.47억 달러'를 보류한 사례(2026-11-04 주간 감사).
 _SCALE_ALIASES = {"mln": "million", "mn": "million", "bln": "billion",
@@ -160,7 +160,7 @@ def inr_values(text: str) -> list[float]:
         values.append(_to_float(m.group(1)) * _INR_UNITS[(m.group(2) or "").lower()])
     # 통화기호 없이 쓰는 인도식 단위(10,000 crore rupees, 38.5 lakh) — 인도 기사에서 사실상 루피
     for m in re.finditer(rf"(?<![\w₹.,])({_NUM})\s*-?\s*(lakh crore|crore|lakh)(?![A-Za-z])", text, re.I):
-        if not re.search(r"(?:Rs\.?|₹|INR)\s*$", text[:m.start()], re.I):
+        if not re.search(r"(?:Rs\.?|₹|INR|Tk\.?|৳|BDT)\s*$", text[:m.start()], re.I):   # 'Tk 1,200 crore'는 타카(12/23)
             values.append(_to_float(m.group(1)) * _INR_UNITS[m.group(2).lower()])
     for m in re.finditer(rf"{_KO_AMOUNT}루피(?!아)", text):
         if re.search(r'달러당\s*(?:약\s*)?$', text[max(0,m.start()-20):m.start()]):
@@ -224,8 +224,8 @@ def fx_values(text: str, *, include_quotes: bool = True) -> dict[str, list[float
             vals.append(_to_float(m.group(1)) * _EN_UNITS[(m.group(2) or "").lower()])
         for m in re.finditer(rf"{_KO_AMOUNT}(?:{ko})", text):
             prefix = text[max(0, m.start() - 40):m.start()]
-            if re.search(r"[가-힣]+당\s*(?:약\s*)?$", prefix):
-                continue   # '달러당 약 1.80만 루피아' 같은 환율 시세(2026-10-22 ID 브리핑)
+            if re.search(r"(?:달러|유로|엔|위안|파운드|바트|링깃|루피|원)당\s*(?:약\s*)?$", prefix):
+                continue   # '달러당 약 1.80만 루피아' 같은 환율 시세(2026-10-22 ID 브리핑). '계약당'·'건당'은 금액(12/23)
             # '루피아는 ... 1만 8,000루피아를 넘었고'처럼 통화가 주어인 문장의 작은 값은 환율 시세(2026-10-26 주간 ID)
             if _ko_total(m) < 1e6 and re.search(rf"(?:{ko})(?:화)?(?:는|은|가|이)\s[^.]*$", prefix):
                 continue
@@ -306,7 +306,8 @@ def amounts_to_korean(text: str) -> str:
         pre, lo, hi, unit, post = m[1] or "", m[2], m[3], m[4], m[5] or ""
         return m[0] if not (pre or post) else f"{pre}{lo} {unit}{post}~{pre}{hi} {unit}{post}"
 
-    out = _KO_CUR_RANGE.sub(spread, text)
+    # 인도네시아식 표기를 영어식으로 먼저 — 'Rp 2,5 Juta' → 'Rp 2.5 million'(12/23 홈 핵심 헤드라인)
+    out = _KO_CUR_RANGE.sub(spread, normalize_id_amounts(text))
     # 인도식 자릿수('Rs 92,54,71,502')와 음차 단위('92크로르 루피')
     out = re.sub(r"(?:₹|\bRs\.?|\bINR)\s*(\d{1,2}(?:,\d{2})+,\d{3})(?![\d,.])",
                  lambda m: f"{_ko_exact(int(m[1].replace(',', '')))} 루피", out)

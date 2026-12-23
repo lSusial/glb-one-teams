@@ -597,39 +597,56 @@ def merge_tab_duplicates(conn, provider=None) -> dict:
     import export_json
     provider = provider or get_provider("fast", use_batch=False)
     merged = 0
-    for country in export_json.export_countries(conn, write=False)["countries"]:
-        ids = [a["article_id"] for a in country["articles"]]
-        if len(ids) < 2:
-            continue
-        rows = {r["article_id"]: r for r in conn.execute(
-            f"SELECT article_id, COALESCE(NULLIF(title_en, ''), title) t, summary_en s FROM articles_raw "
-            f"WHERE article_id IN ({','.join('?' * len(ids))})", ids)}
-        text = {i: f"{rows[i]['t']} :: {(rows[i]['s'] or '')[:250]}" for i in ids}
-        try:
-            data = provider.complete_json(
-                _SYSTEM_TAB, "\n".join(f"{n}. {text[i]}" for n, i in enumerate(ids, 1)), max_tokens=400) or {}
-        except Exception as e:  # noqa: BLE001 — 실패하면 그 탭은 그대로 둔다
-            log.warning("국가 탭 중복 판정 실패 — %s: %r", country["cc"], e)
-            continue
-        done: set[int] = set()
-        for group in data.get("same_event_groups") or []:
-            if not isinstance(group, list):
+    done: set[int] = set()
+    recheck = None   # 접은 탭은 빈자리로 올라온 카드까지 다시 본다(12/23 HK 증권사 해킹 3번째 카드)
+    for _ in range(3):
+        folded = set()
+        for country in export_json.export_countries(conn, write=False)["countries"]:
+            if recheck is not None and country["cc"] not in recheck:
                 continue
-            nums = sorted({int(x) for x in group if str(x).isdigit() and 1 <= int(x) <= len(ids)})
-            if len(nums) < 2:
-                continue
-            keep = ids[nums[0] - 1]
-            for n in nums[1:]:
-                aid = ids[n - 1]
-                if aid in done or keep in done or overlap(_tokens(text[keep]), _tokens(text[aid])) < _TAB_MIN_OVERLAP:
-                    continue
-                with conn:
-                    conn.execute("UPDATE articles_raw SET duplicate_of=?, dup_by_ai=1 "
-                                 "WHERE article_id=? OR duplicate_of=?", (keep, aid, aid))
-                done.add(aid)
-                merged += 1
-                log.info("국가 탭 중복 접기 — %s: %s ← %s", country["cc"], rows[keep]["t"][:50], rows[aid]["t"][:50])
+            n = _merge_tab(conn, provider, country, done)
+            merged += n
+            if n:
+                folded.add(country["cc"])
+        if not folded:
+            break
+        recheck = folded
     return {"merged": merged}
+
+
+def _merge_tab(conn, provider, country, done: set[int]) -> int:
+    merged = 0
+    ids = [a["article_id"] for a in country["articles"]]
+    if len(ids) < 2:
+        return 0
+    rows = {r["article_id"]: r for r in conn.execute(
+        f"SELECT article_id, COALESCE(NULLIF(title_en, ''), title) t, summary_en s FROM articles_raw "
+        f"WHERE article_id IN ({','.join('?' * len(ids))})", ids)}
+    text = {i: f"{rows[i]['t']} :: {(rows[i]['s'] or '')[:250]}" for i in ids}
+    try:
+        data = provider.complete_json(
+            _SYSTEM_TAB, "\n".join(f"{n}. {text[i]}" for n, i in enumerate(ids, 1)), max_tokens=400) or {}
+    except Exception as e:  # noqa: BLE001 — 실패하면 그 탭은 그대로 둔다
+        log.warning("국가 탭 중복 판정 실패 — %s: %r", country["cc"], e)
+        return 0
+    for group in data.get("same_event_groups") or []:
+        if not isinstance(group, list):
+            continue
+        nums = sorted({int(x) for x in group if str(x).isdigit() and 1 <= int(x) <= len(ids)})
+        if len(nums) < 2:
+            continue
+        keep = ids[nums[0] - 1]
+        for n in nums[1:]:
+            aid = ids[n - 1]
+            if aid in done or keep in done or overlap(_tokens(text[keep]), _tokens(text[aid])) < _TAB_MIN_OVERLAP:
+                continue
+            with conn:
+                conn.execute("UPDATE articles_raw SET duplicate_of=?, dup_by_ai=1 "
+                             "WHERE article_id=? OR duplicate_of=?", (keep, aid, aid))
+            done.add(aid)
+            merged += 1
+            log.info("국가 탭 중복 접기 — %s: %s ← %s", country["cc"], rows[keep]["t"][:50], rows[aid]["t"][:50])
+    return merged
 
 
 def refresh_representatives(conn, days: int = 7, apply: bool = False) -> dict:
